@@ -193,3 +193,194 @@ describe("App upload flow", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("App apply flow", () => {
+  const previewTotals = {
+    create: 1,
+    update: 0,
+    unchanged: 0,
+    skip: 1,
+    conflict: 0,
+  };
+
+  function mockFullFlow(options: {
+    applyResponse: () => Response;
+    resultTotals?: typeof previewTotals;
+  }): { applies: () => number } {
+    let applies = 0;
+    const resultTotals = options.resultTotals ?? previewTotals;
+
+    server.use(
+      http.post("/api/imports", () =>
+        HttpResponse.json(
+          { id: "abc123", filename: "enrolments.csv", size: 100 },
+          { status: 201 },
+        ),
+      ),
+      http.post("/api/imports/:id/preview", () =>
+        HttpResponse.json({ id: "abc123", totals: previewTotals }),
+      ),
+      http.get("/api/imports/:id/preview", () =>
+        HttpResponse.json({
+          totals: previewTotals,
+          page: 1,
+          per_page: 100,
+          total_matching: 2,
+          rows: [
+            { line: 1, action: "create", reason: "ok" },
+            { line: 2, action: "skip", reason: "bad_date" },
+          ],
+        }),
+      ),
+      http.post("/api/imports/:id/apply", async () => {
+        applies += 1;
+
+        return options.applyResponse();
+      }),
+      http.get("/api/imports/:id/result", () =>
+        HttpResponse.json({
+          totals: resultTotals,
+          page: 1,
+          per_page: 100,
+          total_matching: 2,
+          rows: [
+            { line: 1, action: "create", reason: "ok" },
+            { line: 2, action: "skip", reason: "bad_date" },
+          ],
+        }),
+      ),
+    );
+
+    return { applies: () => applies };
+  }
+
+  async function driveToPreview(
+    user: ReturnType<typeof userEvent.setup>,
+  ): Promise<void> {
+    render(<App />);
+    await user.upload(
+      screen.getByLabelText("CSV file"),
+      new File(["x"], "enrolments.csv", { type: "text/csv" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Upload and preview" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Preview" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Apply import" }),
+    ).toBeInTheDocument();
+  }
+
+  it("requires confirmation before applying, and cancel sends nothing", async () => {
+    const { applies } = mockFullFlow({
+      applyResponse: () =>
+        HttpResponse.json({ id: "abc123", totals: previewTotals }),
+    });
+    const user = userEvent.setup();
+    await driveToPreview(user);
+
+    await user.click(screen.getByRole("button", { name: "Apply import" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Apply this import?" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/1 will be created/).length).toBeGreaterThan(0);
+    expect(applies()).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(
+      screen.queryByRole("heading", { name: "Apply this import?" }),
+    ).not.toBeInTheDocument();
+    expect(applies()).toBe(0);
+  });
+
+  it("confirming applies and shows the result with a rejects link", async () => {
+    mockFullFlow({
+      applyResponse: () =>
+        HttpResponse.json({ id: "abc123", totals: previewTotals }),
+    });
+    const user = userEvent.setup();
+    await driveToPreview(user);
+
+    await user.click(screen.getByRole("button", { name: "Apply import" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm apply" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Result" }),
+    ).toBeInTheDocument();
+
+    const link = await screen.findByRole("link", {
+      name: "Download rejects.csv",
+    });
+    expect(link.getAttribute("href")).toBe(
+      "/api/imports/abc123/rejects.csv",
+    );
+    expect(link.hasAttribute("download")).toBe(true);
+  });
+
+  it("hides the rejects link when nothing was rejected", async () => {
+    const cleanTotals = {
+      create: 2,
+      update: 0,
+      unchanged: 0,
+      skip: 0,
+      conflict: 0,
+    };
+    mockFullFlow({
+      applyResponse: () =>
+        HttpResponse.json({ id: "abc123", totals: cleanTotals }),
+      resultTotals: cleanTotals,
+    });
+    const user = userEvent.setup();
+    await driveToPreview(user);
+
+    await user.click(screen.getByRole("button", { name: "Apply import" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm apply" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Result" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Download rejects.csv" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a 409 and keeps the user on the preview", async () => {
+    mockFullFlow({
+      applyResponse: () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: "conflict",
+              message: "Another import is already running",
+            },
+          },
+          { status: 409 },
+        ),
+    });
+    const user = userEvent.setup();
+    await driveToPreview(user);
+
+    await user.click(screen.getByRole("button", { name: "Apply import" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm apply" }),
+    );
+
+    expect(
+      await screen.findByText(/Another import is already running/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Preview" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Apply import|Confirm apply/ }),
+    ).toBeInTheDocument();
+  });
+});
