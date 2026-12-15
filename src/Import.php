@@ -6,7 +6,9 @@ namespace Dierz\EnrolmentSync;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Dierz\EnrolmentSync\Core\Action;
 use Dierz\EnrolmentSync\Core\Columns;
+use Dierz\EnrolmentSync\Core\Reason;
 use Normalizer;
 use PDO;
 
@@ -84,7 +86,7 @@ final class Import
             $invalidReason = $this->validateRow($csvRow['rawRow'], $normalized);
 
             if ($invalidReason !== null) {
-                $this->emitRow($csvRow['line'], 'skip', $invalidReason);
+                $this->emitRow($csvRow['line'], Action::Skip, $invalidReason);
                 continue;
             }
 
@@ -102,7 +104,7 @@ final class Import
 
             // More than one distinct role <=> more than one bit set.
             if (($roleMask & ($roleMask - 1)) !== 0) {
-                $this->emitRow($csvRow['line'], 'conflict', 'role_conflict_in_file');
+                $this->emitRow($csvRow['line'], Action::Conflict, Reason::RoleConflictInFile);
                 continue;
             }
 
@@ -112,8 +114,8 @@ final class Import
 
                 $this->emitRow(
                     $csvRow['line'],
-                    'skip',
-                    $isStale ? 'stale_source' : 'duplicate_in_file'
+                    Action::Skip,
+                    $isStale ? Reason::StaleSource : Reason::DuplicateInFile
                 );
                 continue;
             }
@@ -162,19 +164,19 @@ final class Import
     }
 
     /** Emit one classified row immediately instead of accumulating results. */
-    private function emitRow(int $line, string $action, string $reason): void
+    private function emitRow(int $line, Action $action, Reason $reason): void
     {
         if ($this->outputFormat === 'json') {
             echo ($this->outputRowCount > 0 ? ',' : '')
-                . json_encode(['line' => $line, 'action' => $action, 'reason' => $reason]);
+                . json_encode(['line' => $line, 'action' => $action->value, 'reason' => $reason->value]);
         } else {
-            echo "Line {$line}: {$action} ({$reason})\n";
+            echo "Line {$line}: {$action->value} ({$reason->value})\n";
         }
 
         $this->outputRowCount++;
 
-        if (isset($this->outputCounts[$action])) {
-            $this->outputCounts[$action]++;
+        if (isset($this->outputCounts[$action->value])) {
+            $this->outputCounts[$action->value]++;
         }
     }
 
@@ -403,36 +405,36 @@ final class Import
      * invalid role/status (mapped to missing_field - see DECISIONS.md),
      * bad_date, ends_before_start.
      */
-    private function validateRow(array $rawRow, array $normalized): ?string
+    private function validateRow(array $rawRow, array $normalized): ?Reason
     {
         foreach (Columns::REQUIRED_COLUMNS as $field) {
             if (trim((string) ($rawRow[$field] ?? '')) === '') {
-                return 'missing_field';
+                return Reason::MissingField;
             }
         }
 
         if ($normalized['email'] === null) {
-            return 'invalid_email';
+            return Reason::InvalidEmail;
         }
 
         // The brief's reason list has no code for an unknown role/status,
         // so both map to missing_field (see DECISIONS.md).
         if (!array_key_exists($normalized['role'], Columns::ROLES)) {
-            return 'missing_field';
+            return Reason::MissingField;
         }
 
         if (!in_array($normalized['status'], ['active', 'suspended'], true)) {
-            return 'missing_field';
+            return Reason::MissingField;
         }
 
         foreach (['starts_at', 'ends_at', 'source_updated_at'] as $field) {
             if ($normalized[$field] === '') {
-                return 'bad_date';
+                return Reason::BadDate;
             }
         }
 
         if (new DateTimeImmutable($normalized['ends_at']) < new DateTimeImmutable($normalized['starts_at'])) {
-            return 'ends_before_start';
+            return Reason::EndsBeforeStart;
         }
 
         return null;
@@ -484,8 +486,8 @@ final class Import
         if ($enrolment === false) {
             if ($dryRun) {
                 return [
-                    'action' => 'create',
-                    'reason' => 'ok'
+                    'action' => Action::Create,
+                    'reason' => Reason::Ok
                 ];
             }
 
@@ -512,8 +514,8 @@ final class Import
             }
 
             return [
-                'action' => 'create',
-                'reason' => 'ok'
+                'action' => Action::Create,
+                'reason' => Reason::Ok
             ];
         }
 
@@ -522,8 +524,8 @@ final class Import
 
         if ($incomingUpdatedAt < $storedUpdatedAt) {
             return [
-                'action' => 'skip',
-                'reason' => 'stale_source'
+                'action' => Action::Skip,
+                'reason' => Reason::StaleSource
             ];
         }
 
@@ -535,15 +537,15 @@ final class Import
 
         if ($unchanged) {
             return [
-                'action' => 'unchanged',
-                'reason' => 'ok'
+                'action' => Action::Unchanged,
+                'reason' => Reason::Ok
             ];
         }
 
         if ($dryRun) {
             return [
-                'action' => 'update',
-                'reason' => 'ok'
+                'action' => Action::Update,
+                'reason' => Reason::Ok
             ];
         }
 
@@ -573,8 +575,8 @@ final class Import
         ]);
 
         return [
-            'action' => 'update',
-            'reason' => 'ok'
+            'action' => Action::Update,
+            'reason' => Reason::Ok
         ];
     }
 }
