@@ -72,6 +72,24 @@ final class ImportServiceTest extends TestCase
         self::assertSame(2, $this->countRows());
     }
 
+    public function testApplyIsIdempotent(): void
+    {
+        $this->repository->insert($this->storedAlice());
+        $file = $this->csvFile();
+
+        $this->outcomes($this->service->apply($file));
+        $afterFirst = $this->snapshot();
+
+        $second = $this->outcomes($this->service->apply($file));
+
+        self::assertSame([
+            [1, 'unchanged', 'ok'],
+            [2, 'unchanged', 'ok'],
+            [3, 'skip', 'invalid_email'],
+        ], $second);
+        self::assertSame($afterFirst, $this->snapshot());
+    }
+
     private function makeService(EnrolmentRepository $repository): ImportService
     {
         return new ImportService(
