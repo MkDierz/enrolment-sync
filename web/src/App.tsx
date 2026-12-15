@@ -1,6 +1,8 @@
 import { useState } from "react";
+import ApplyPanel from "./components/ApplyPanel";
 import ErrorBanner from "./components/ErrorBanner";
 import PreviewSection from "./components/PreviewSection";
+import ResultView from "./components/ResultView";
 import UploadPanel from "./components/UploadPanel";
 import { useImportFlow } from "./hooks/useImportFlow";
 import type { FlowState } from "./hooks/useImportFlow";
@@ -67,13 +69,31 @@ export default function App() {
         />
       )}
 
-      {flow.state === "previewed" && flow.importId !== null && (
-        <PreviewSection
-          stage="preview"
-          importId={flow.importId}
-          heading="Preview"
-        />
-      )}
+      {(flow.state === "previewed" || flow.state === "applying") &&
+        flow.importId !== null && (
+          <div className="space-y-4">
+            <PreviewSection
+              stage="preview"
+              importId={flow.importId}
+              heading="Preview"
+            />
+            {flow.previewTotals !== null && (
+              <ApplyPanel
+                totals={flow.previewTotals}
+                busy={flow.state === "applying"}
+                onApply={() => {
+                  void flow.apply();
+                }}
+              />
+            )}
+          </div>
+        )}
+
+      {flow.state === "applied" &&
+        flow.importId !== null &&
+        flow.resultTotals !== null && (
+          <ResultView importId={flow.importId} totals={flow.resultTotals} />
+        )}
 
       {flow.state !== "idle" && (
         <button
