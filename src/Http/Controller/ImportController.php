@@ -109,6 +109,51 @@ final class ImportController
     }
 
     /**
+     * POST /api/imports/{id}/apply - re-classify and write.
+     * Refused with 409 until a preview exists for this import.
+     */
+    public function createApply(
+        ServerRequestInterface $request,
+        ResponseInterface $response,
+        array $args,
+    ): ResponseInterface {
+        $id = (string) ($args['id'] ?? '');
+        $this->store->assertExists($id);
+
+        if (!$this->store->stageExists($id, ImportStore::STAGE_PREVIEW)) {
+            throw new ApiException(409, 'preview_required', 'Run preview before apply.');
+        }
+
+        $totals = $this->runAndStore(
+            $this->service->apply($this->store->uploadPath($id)),
+            $id,
+            ImportStore::STAGE_RESULT,
+        );
+
+        return $this->json($response, 200, ['id' => $id, 'totals' => $totals]);
+    }
+
+    /** GET /api/imports/{id}/result - paginated, filtered apply outcomes. */
+    public function getResult(
+        ServerRequestInterface $request,
+        ResponseInterface $response,
+        array $args,
+    ): ResponseInterface {
+        $id = (string) ($args['id'] ?? '');
+        $this->store->assertExists($id);
+
+        if (!$this->store->stageExists($id, ImportStore::STAGE_RESULT)) {
+            throw new ApiException(404, 'result_not_found', 'No result exists for this import.');
+        }
+
+        return $this->json(
+            $response,
+            200,
+            $this->pagedOutcomes($request, $id, ImportStore::STAGE_RESULT),
+        );
+    }
+
+    /**
      * Stream outcomes to the stage file (one JSON object per line),
      * counting totals while writing. Writes to a temp path and
      * renames on success, so a failed run leaves no partial stage

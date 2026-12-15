@@ -55,6 +55,8 @@ final class AppFactory
         $app->post('/api/imports', [$controller, 'createImport']);
         $app->post('/api/imports/{id}/preview', [$controller, 'createPreview']);
         $app->get('/api/imports/{id}/preview', [$controller, 'getPreview']);
+        $app->post('/api/imports/{id}/apply', [$controller, 'createApply']);
+        $app->get('/api/imports/{id}/result', [$controller, 'getResult']);
 
         $app->add(new ErrorMiddleware(new ResponseFactory()));
 
