@@ -6,6 +6,7 @@ namespace Dierz\EnrolmentSync;
 
 use Dierz\EnrolmentSync\Core\Action;
 use Dierz\EnrolmentSync\Core\Csv\CsvReader;
+use Dierz\EnrolmentSync\Core\Persistence\EnrolmentApplier;
 use Dierz\EnrolmentSync\Core\Persistence\EnrolmentRepository;
 use Dierz\EnrolmentSync\Core\Plan\FileIndex;
 use Dierz\EnrolmentSync\Core\Plan\RowClassifier;
@@ -21,6 +22,7 @@ final class Import
     private CsvReader $csvReader;
     private EnrolmentRepository $repository;
     private RowClassifier $classifier;
+    private EnrolmentApplier $applier;
     private PDO $pdo;
 
     // Streaming output state for the current run() - see beginOutput().
@@ -40,6 +42,7 @@ final class Import
         $this->csvReader = new CsvReader();
         $this->repository = new EnrolmentRepository($this->pdo);
         $this->classifier = new RowClassifier();
+        $this->applier = new EnrolmentApplier($this->repository);
     }
 
     public function run(string $filename, string $format, bool $dryRun): void
@@ -164,11 +167,7 @@ final class Import
         $classification = $this->classifier->classify($data, $stored);
 
         if (!$dryRun) {
-            if ($classification->action === Action::Create) {
-                $this->repository->insert($classification->row);
-            } elseif ($classification->action === Action::Update) {
-                $this->repository->update($classification->row);
-            }
+            $this->applier->apply($classification);
         }
 
         return [
