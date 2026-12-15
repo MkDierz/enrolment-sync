@@ -8,6 +8,7 @@ use Dierz\EnrolmentSync\Core\Csv\CsvReader;
 use Dierz\EnrolmentSync\Core\ImportService;
 use Dierz\EnrolmentSync\Core\Persistence\EnrolmentApplier;
 use Dierz\EnrolmentSync\Core\Persistence\EnrolmentRepository;
+use Dierz\EnrolmentSync\Core\Persistence\ImportLock;
 use Dierz\EnrolmentSync\Core\Plan\RowClassifier;
 use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
 use Dierz\EnrolmentSync\Core\Row\RowValidator;
@@ -99,6 +100,8 @@ final class ImportServiceTest extends TestCase
             new RowClassifier(),
             $repository,
             new EnrolmentApplier($repository),
+            $this->pdo,
+            new ImportLock($this->pdo),
         );
     }
 
