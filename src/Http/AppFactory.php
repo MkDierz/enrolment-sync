@@ -57,6 +57,7 @@ final class AppFactory
         $app->get('/api/imports/{id}/preview', [$controller, 'getPreview']);
         $app->post('/api/imports/{id}/apply', [$controller, 'createApply']);
         $app->get('/api/imports/{id}/result', [$controller, 'getResult']);
+        $app->get('/api/imports/{id}/rejects.csv', [$controller, 'getRejects']);
 
         $app->add(new ErrorMiddleware(new ResponseFactory()));
 

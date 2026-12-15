@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dierz\EnrolmentSync\Http\Controller;
 
 use Dierz\EnrolmentSync\Core\Action;
+use Dierz\EnrolmentSync\Core\Csv\CsvReader;
 use Dierz\EnrolmentSync\Core\ImportService;
 use Dierz\EnrolmentSync\Core\Reason;
 use Dierz\EnrolmentSync\Core\RowOutcome;
@@ -14,6 +15,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\UploadedFileInterface;
 use RuntimeException;
+use Slim\Psr7\Factory\StreamFactory;
 use Throwable;
 
 /**
@@ -150,6 +152,170 @@ final class ImportController
             $response,
             200,
             $this->pagedOutcomes($request, $id, ImportStore::STAGE_RESULT),
+        );
+    }
+
+    /**
+     * GET /api/imports/{id}/rejects.csv - original upload rows whose
+     * outcome is skip or conflict, plus line/action/reason. Uses the
+     * apply result when present, otherwise the preview. Streamed:
+     * upload rows and saved outcomes advance together by line.
+     */
+    public function getRejects(
+        ServerRequestInterface $request,
+        ResponseInterface $response,
+        array $args,
+    ): ResponseInterface {
+        $id = (string) ($args['id'] ?? '');
+        $this->store->assertExists($id);
+
+        if ($this->store->stageExists($id, ImportStore::STAGE_RESULT)) {
+            $stage = ImportStore::STAGE_RESULT;
+        } elseif ($this->store->stageExists($id, ImportStore::STAGE_PREVIEW)) {
+            $stage = ImportStore::STAGE_PREVIEW;
+        } else {
+            throw new ApiException(
+                404,
+                'result_not_found',
+                'No preview or result exists for this import.',
+            );
+        }
+
+        $outcomesHandle = fopen($this->store->outcomesPath($id, $stage), 'r');
+
+        if ($outcomesHandle === false) {
+            throw new RuntimeException("Could not read outcomes for import {$id}");
+        }
+
+        $tmpPath = tempnam(sys_get_temp_dir(), 'rejects-');
+        $out = $tmpPath === false ? false : fopen($tmpPath, 'w');
+
+        if ($out === false) {
+            fclose($outcomesHandle);
+            throw new RuntimeException('Could not create rejects.csv');
+        }
+
+        try {
+            $nextOutcome = $this->readOutcome($outcomesHandle);
+            $headers = null;
+
+            foreach ((new CsvReader())->rows($this->store->uploadPath($id)) as $row) {
+                if ($headers === null) {
+                    $headers = array_keys($row['rawRow']);
+                    fputcsv($out, [...$headers, 'line', 'action', 'reason']);
+                }
+
+                while (
+                    $nextOutcome !== null && $nextOutcome['line'] < $row['line']
+                ) {
+                    $nextOutcome = $this->readOutcome($outcomesHandle);
+                }
+
+                if (
+                    $nextOutcome !== null
+                    && $nextOutcome['line'] === $row['line']
+                    && in_array($nextOutcome['action'], ['skip', 'conflict'], true)
+                ) {
+                    $values = array_map(
+                        static fn($value): string => (string) ($value ?? ''),
+                        array_values($row['rawRow']),
+                    );
+                    fputcsv($out, [
+                        ...$values,
+                        $nextOutcome['line'],
+                        $nextOutcome['action'],
+                        $nextOutcome['reason'],
+                    ]);
+                }
+
+                if (
+                    $nextOutcome !== null && $nextOutcome['line'] === $row['line']
+                ) {
+                    $nextOutcome = $this->readOutcome($outcomesHandle);
+                }
+            }
+
+            if ($headers === null) {
+                fputcsv($out, [...$this->readHeader($this->store->uploadPath($id)), 'line', 'action', 'reason']);
+            }
+        } finally {
+            fclose($outcomesHandle);
+            fclose($out);
+        }
+
+        $readHandle = fopen($tmpPath, 'r');
+
+        if ($readHandle === false) {
+            unlink($tmpPath);
+            throw new RuntimeException('Could not read rejects.csv');
+        }
+
+        $body = (new StreamFactory())->createStreamFromResource($readHandle);
+        unlink($tmpPath);
+
+        return $response->withBody($body)
+            ->withHeader('Content-Type', 'text/csv')
+            ->withHeader('Content-Disposition', 'attachment; filename="rejects-' . $id . '.csv"');
+    }
+
+    /**
+     * Read the next saved outcome, or null at end of file.
+     *
+     * @param resource $handle
+     * @return array{line: int, action: string, reason: string}|null
+     */
+    private function readOutcome($handle): ?array
+    {
+        while (($line = fgets($handle)) !== false) {
+            $line = trim($line);
+
+            if ($line === '') {
+                continue;
+            }
+
+            $row = json_decode($line, true);
+
+            if (!is_array($row) || !isset($row['line'], $row['action'], $row['reason'])) {
+                continue;
+            }
+
+            return [
+                'line' => (int) $row['line'],
+                'action' => (string) $row['action'],
+                'reason' => (string) $row['reason'],
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Header names of the stored upload, normalized the same way
+     * CsvReader normalizes them. Only needed when the upload has
+     * no data rows.
+     *
+     * @return list<string>
+     */
+    private function readHeader(string $path): array
+    {
+        $handle = fopen($path, 'r');
+
+        if ($handle === false) {
+            return [];
+        }
+
+        $headers = fgetcsv($handle, null, ',', '"', '\\');
+        fclose($handle);
+
+        if ($headers === false) {
+            return [];
+        }
+
+        $headers[0] = ltrim((string) ($headers[0] ?? ''), "\xEF\xBB\xBF");
+
+        return array_map(
+            static fn($header): string => strtolower(trim((string) $header)),
+            $headers,
         );
     }
 
