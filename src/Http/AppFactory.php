@@ -6,7 +6,9 @@ namespace Dierz\EnrolmentSync\Http;
 
 use Dierz\EnrolmentSync\Bootstrap\ServiceFactory;
 use Dierz\EnrolmentSync\Core\ImportService;
+use Dierz\EnrolmentSync\Http\Controller\ImportController;
 use Dierz\EnrolmentSync\Http\Middleware\ErrorMiddleware;
+use Dierz\EnrolmentSync\Http\Storage\ImportStore;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\App;
@@ -20,13 +22,22 @@ use Slim\Psr7\Factory\ResponseFactory;
  */
 final class AppFactory
 {
+    private const int DEFAULT_MAX_UPLOAD_BYTES = 67108864;
+
     public function create(): App
     {
-        return $this->createWith((new ServiceFactory())->importService());
+        return $this->createWith(
+            (new ServiceFactory())->importService(),
+            ImportStore::fromEnv(),
+            self::maxUploadBytesFromEnv(),
+        );
     }
 
-    public function createWith(ImportService $service): App
-    {
+    public function createWith(
+        ImportService $service,
+        ImportStore $store,
+        int $maxUploadBytes,
+    ): App {
         $app = SlimAppFactory::create();
 
         $app->addRoutingMiddleware();
@@ -40,8 +51,23 @@ final class AppFactory
             return $response->withHeader('Content-Type', 'application/json');
         });
 
+        $controller = new ImportController($service, $store, $maxUploadBytes);
+        $app->post('/api/imports', [$controller, 'createImport']);
+
         $app->add(new ErrorMiddleware(new ResponseFactory()));
 
         return $app;
+    }
+
+    /** IMPORT_MAX_UPLOAD_BYTES env var, falling back to 64 MiB. */
+    private static function maxUploadBytesFromEnv(): int
+    {
+        $value = getenv('IMPORT_MAX_UPLOAD_BYTES');
+
+        if ($value === false || $value === '' || !ctype_digit($value) || (int) $value <= 0) {
+            return self::DEFAULT_MAX_UPLOAD_BYTES;
+        }
+
+        return (int) $value;
     }
 }
