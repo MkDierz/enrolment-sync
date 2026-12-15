@@ -28,6 +28,15 @@ function mockSuccess(): { uploads: () => number } {
     http.post("/api/imports/:id/preview", () =>
       HttpResponse.json({ id: "abc123", totals }),
     ),
+    http.get("/api/imports/:id/preview", () =>
+      HttpResponse.json({
+        totals,
+        page: 1,
+        per_page: 100,
+        total_matching: 0,
+        rows: [],
+      }),
+    ),
   );
 
   return { uploads: () => uploads };
@@ -75,7 +84,7 @@ describe("App upload flow", () => {
     );
 
     expect(
-      await screen.findByRole("heading", { name: "Preview ready" }),
+      await screen.findByRole("heading", { name: "Preview" }),
     ).toBeInTheDocument();
   });
 
@@ -180,7 +189,7 @@ describe("App upload flow", () => {
     );
 
     expect(
-      await screen.findByRole("heading", { name: "Preview ready" }),
+      await screen.findByRole("heading", { name: "Preview" }),
     ).toBeInTheDocument();
   });
 });
