@@ -4,8 +4,18 @@ declare(strict_types=1);
 
 namespace Dierz\EnrolmentSync\Cli;
 
+use Dierz\EnrolmentSync\Cli\Output\JsonFormatter;
+use Dierz\EnrolmentSync\Cli\Output\TextFormatter;
 use Dierz\EnrolmentSync\Core\Csv\CsvException;
-use Dierz\EnrolmentSync\Import;
+use Dierz\EnrolmentSync\Core\Csv\CsvReader;
+use Dierz\EnrolmentSync\Core\ImportService;
+use Dierz\EnrolmentSync\Core\Persistence\EnrolmentApplier;
+use Dierz\EnrolmentSync\Core\Persistence\EnrolmentRepository;
+use Dierz\EnrolmentSync\Core\Persistence\ImportLock;
+use Dierz\EnrolmentSync\Core\Plan\RowClassifier;
+use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
+use Dierz\EnrolmentSync\Core\Row\RowValidator;
+use Dierz\EnrolmentSync\Database;
 use Dierz\EnrolmentSync\GenerateSchema;
 
 use InvalidArgumentException;
@@ -134,11 +144,53 @@ final class Application
         $dryRun = $args->flag("dry-run");
 
         try {
-            $import = new Import();
+            $pdo = (new Database())->connect();
+            $repository = new EnrolmentRepository($pdo);
+            $service = new ImportService(
+                new CsvReader(),
+                new RowNormalizer(),
+                new RowValidator(),
+                new RowClassifier(),
+                $repository,
+                new EnrolmentApplier($repository),
+                $pdo,
+                new ImportLock($pdo),
+            );
 
-            $import->run($file, $format, $dryRun);
+            $formatter = $format === 'json'
+                ? new JsonFormatter(STDOUT)
+                : new TextFormatter(STDOUT);
+
+            $outcomes = $dryRun
+                ? $service->preview($file)
+                : $service->apply($file);
+
+            // Begin output only once the first outcome exists (or at
+            // the end for an empty result), so a file-level error
+            // raised while planning prints nothing to STDOUT.
+            $started = false;
+
+            foreach ($outcomes as $outcome) {
+                if (!$started) {
+                    $formatter->begin();
+                    $started = true;
+                }
+
+                $formatter->row($outcome);
+            }
+
+            if (!$started) {
+                $formatter->begin();
+            }
+
+            $formatter->end();
         } catch (CsvException $e) {
             fwrite(STDERR, "Error: {$e->getMessage()}\n");
+
+            return 1;
+        } catch (PDOException | RuntimeException $e) {
+            $message = rtrim($e->getMessage(), '.');
+            fwrite(STDERR, "Error: {$message}. Nothing was written.\n");
 
             return 1;
         }
