@@ -39,6 +39,28 @@ final class EnrolmentApplier
         }
     }
 
+    /**
+     * Batch version of apply(): create and update rows are written
+     * with one guarded upsert statement; other actions are ignored.
+     *
+     * @param list<Classification> $classifications
+     */
+    public function applyMany(array $classifications): void
+    {
+        $rows = [];
+
+        foreach ($classifications as $classification) {
+            if (
+                $classification->action === Action::Create
+                || $classification->action === Action::Update
+            ) {
+                $rows[] = $this->row($classification);
+            }
+        }
+
+        $this->repository->upsertMany($rows);
+    }
+
     /** @return array<string, mixed> */
     private function row(Classification $classification): array
     {

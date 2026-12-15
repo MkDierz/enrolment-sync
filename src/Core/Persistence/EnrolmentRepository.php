@@ -82,6 +82,50 @@ final class EnrolmentRepository
         return $found;
     }
 
+    /**
+     * Batch write: insert each row, or update the stored row on
+     * conflict - but only when the stored source_updated_at is not
+     * newer than the incoming one (EXCLUDED.source_updated_at).
+     *
+     * @param list<array<string, mixed>> $rows normalized enrolment rows
+     */
+    public function upsertMany(array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+
+        $tuples = [];
+        $params = [];
+
+        foreach ($rows as $row) {
+            $tuples[] = '(?,?,?,?,?,?,?,?,?)';
+            $params[] = $row['email'];
+            $params[] = $row['first_name'];
+            $params[] = $row['last_name'];
+            $params[] = $row['course_code'];
+            $params[] = $row['role'];
+            $params[] = $row['starts_at'];
+            $params[] = $row['ends_at'];
+            $params[] = $row['status'];
+            $params[] = $row['source_updated_at'];
+        }
+
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO enrolments (email, first_name, last_name, course_code, "role", starts_at, ends_at, status, source_updated_at)
+             VALUES ' . implode(',', $tuples) . '
+             ON CONFLICT (email, course_code, "role") DO UPDATE
+             SET first_name = EXCLUDED.first_name,
+                 last_name = EXCLUDED.last_name,
+                 starts_at = EXCLUDED.starts_at,
+                 ends_at = EXCLUDED.ends_at,
+                 status = EXCLUDED.status,
+                 source_updated_at = EXCLUDED.source_updated_at
+             WHERE enrolments.source_updated_at <= EXCLUDED.source_updated_at',
+        );
+        $stmt->execute($params);
+    }
+
     /** Map key joining an enrolment identity (NUL cannot appear in the parts). */
     public static function storedKey(string $email, string $courseCode, string $role): string
     {

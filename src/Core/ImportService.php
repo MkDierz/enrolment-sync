@@ -67,14 +67,26 @@ final class ImportService
             $this->pdo->beginTransaction();
 
             try {
+                /** @var list<Classification> $buffer */
+                $buffer = [];
+
                 foreach ($this->plan($filename) as $planned) {
-                    $this->applier->apply($planned->classification);
+                    $buffer[] = $planned->classification;
+
+                    if (count($buffer) >= self::LOOKUP_CHUNK) {
+                        $this->applier->applyMany($buffer);
+                        $buffer = [];
+                    }
 
                     yield new RowOutcome(
                         $planned->line,
                         $planned->classification->action,
                         $planned->classification->reason,
                     );
+                }
+
+                if ($buffer !== []) {
+                    $this->applier->applyMany($buffer);
                 }
 
                 $this->pdo->commit();
