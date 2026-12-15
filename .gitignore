@@ -17,7 +17,7 @@ dist/
 
 # Test / static-analysis caches and coverage (for tooling added later)
 .phpunit.cache/
-.phpunit.result.cache/
+.phpunit.result.cache
 .phpstan/
 .psalm/
 .php-cs-fixer.cache

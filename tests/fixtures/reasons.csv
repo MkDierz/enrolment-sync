@@ -1,0 +1,12 @@
+email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at
+char-create@example.com,First,Create,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00
+char-create@example.com,Changed,Later,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-12T08:00:00
+char-create@example.com,Changed,Later,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-10T08:00:00
+char-bad-email,First,Last,CS102,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00
+char-missing@example.com,First,,CS103,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00
+char-baddate@example.com,First,Last,CS104,student,not-a-date,2026-11-11T17:00:00,active,2026-02-11T08:00:00
+char-ends@example.com,First,Last,CS105,student,2026-11-11T17:00:00,2026-03-11T09:00:00,active,2026-02-11T08:00:00
+char-conflict@example.com,First,Last,CS106,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00
+char-conflict@example.com,First,Last,CS106,teacher,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00
+char-badrole@example.com,First,Last,CS107,principal,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00
+char-badstatus@example.com,First,Last,CS108,student,2026-03-11T09:00:00,2026-11-11T17:00:00,deleted,2026-02-11T08:00:00
