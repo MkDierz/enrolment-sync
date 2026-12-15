@@ -39,14 +39,14 @@ final class Import
         $fileError = $this->checkFile($filename);
 
         if ($fileError !== null) {
-            $this->failRun($fileError, $result);
+            $this->failRun($fileError);
             return;
         }
 
         $rolesPerCourse = [];
 
         // Pass 1: collect the distinct roles per email+course from valid rows.
-        $opened = $this->openCsv($filename, $result);
+        $opened = $this->openCsv($filename);
 
         if ($opened === null) {
             return;
@@ -66,7 +66,7 @@ final class Import
         fclose($handle);
 
         // Pass 2: validate, check role conflicts, then save (or preview in dry-run).
-        $opened = $this->openCsv($filename, $result);
+        $opened = $this->openCsv($filename);
 
         if ($opened === null) {
             return;
@@ -98,14 +98,48 @@ final class Import
 
         fclose($handle);
 
-        echo json_encode($result);
+        $this->outputResult($result, $format);
     }
 
-    /** Report a file-level error and output the current result. */
-    private function failRun(string $message, array $result): void
+    /**
+     * Report a file-level error on STDERR. No result is printed -
+     * this only runs before any rows are read, so there are no
+     * rows to report yet.
+     */
+    private function failRun(string $message): void
     {
         fwrite(STDERR, "Error: {$message}\n");
-        echo json_encode($result);
+    }
+
+    /** Output the result rows in JSON or human-readable text format. */
+    private function outputResult(array $result, string $format): void
+    {
+        if ($format === 'json') {
+            echo json_encode($result);
+            return;
+        }
+
+        $counts = [
+            'create' => 0,
+            'update' => 0,
+            'unchanged' => 0,
+            'skip' => 0,
+            'conflict' => 0,
+        ];
+
+        foreach ($result['rows'] as $row) {
+            echo "Line {$row['line']}: {$row['action']} ({$row['reason']})\n";
+
+            if (isset($counts[$row['action']])) {
+                $counts[$row['action']]++;
+            }
+        }
+
+        echo 'Summary: create: ' . $counts['create']
+            . ', update: ' . $counts['update']
+            . ', unchanged: ' . $counts['unchanged']
+            . ', skip: ' . $counts['skip']
+            . ', conflict: ' . $counts['conflict'] . "\n";
     }
 
     /**
@@ -115,12 +149,12 @@ final class Import
      *
      * @return ?array{0: resource, 1: list<string>}
      */
-    private function openCsv(string $filename, array $result): ?array
+    private function openCsv(string $filename): ?array
     {
         $handle = fopen($filename, 'r');
 
         if ($handle === false) {
-            $this->failRun("Could not open file: {$filename}", $result);
+            $this->failRun("Could not open file: {$filename}");
             return null;
         }
 
@@ -128,7 +162,7 @@ final class Import
 
         if ($headers === false) {
             fclose($handle);
-            $this->failRun("Could not read header row (empty file?): {$filename}", $result);
+            $this->failRun("Could not read header row (empty file?): {$filename}");
             return null;
         }
 
@@ -138,7 +172,7 @@ final class Import
 
         if ($missingColumns !== []) {
             fclose($handle);
-            $this->failRun('Missing required columns: ' . implode(', ', $missingColumns), $result);
+            $this->failRun('Missing required columns: ' . implode(', ', $missingColumns));
             return null;
         }
 
