@@ -1,0 +1,6 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// TODO: CLI entrypoint (create-schema / import). Not yet implemented.

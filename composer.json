@@ -1,0 +1,16 @@
+{
+    "name": "dierz/enrolment-sync",
+    "type": "project",
+    "autoload": {
+        "psr-4": {
+            "Dierz\\EnrolmentSync\\": "src/"
+        }
+    },
+    "authors": [
+        {
+            "name": "Syibbran Mulaesyi",
+            "email": "msyibbran24@gmail.com"
+        }
+    ],
+    "require": {}
+}

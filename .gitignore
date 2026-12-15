@@ -1,0 +1,40 @@
+# Dependencies — installed artefacts only.
+# Lockfiles ARE committed on purpose: do not add composer.lock or
+# package-lock.json here. `node_modules/` and `vendor/` match at any depth.
+vendor/
+node_modules/
+composer.phar
+
+# Environment & local config — real env files are never committed;
+# the committed template is .env.example.
+.env
+.env.*
+!.env.example
+*.local
+
+# Build output
+dist/
+
+# Test / static-analysis caches and coverage (for tooling added later)
+.phpunit.cache/
+.phpunit.result.cache/
+.phpstan/
+.psalm/
+.php-cs-fixer.cache
+coverage/
+
+# Logs & temporary files
+*.log
+tmp/
+temp/
+
+# Editors & OS
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+*.swp
+.DS_Store
+Thumbs.db
+
+internal_documentation/
