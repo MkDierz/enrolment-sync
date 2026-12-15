@@ -104,6 +104,14 @@ final class ImportCharacterizationTest extends TestCase
         );
     }
 
+    public function testImpossibleDateRowIsSkippedAsBadDate(): void
+    {
+        $this->assertDryRunMatchesFixture(
+            self::root() . '/tests/fixtures/impossible_date.csv',
+            self::root() . '/tests/fixtures/impossible_date.expected.json',
+        );
+    }
+
     /** The fixtures together must exercise every reason code from the brief. */
     public function testFixturesCoverEveryReasonCode(): void
     {

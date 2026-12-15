@@ -95,6 +95,17 @@ final class RowNormalizerTest extends TestCase
         self::assertSame('2026-06-14T21:00:00Z', $normalized['starts_at']);
     }
 
+    public function testImpossibleCalendarDateBecomesEmptyString(): void
+    {
+        // 2024-02-30 does not exist. A lenient parser rolls it over to
+        // March 1, which would wrongly validate the row.
+        $normalized = $this->normalizer->normalize($this->row([
+            'starts_at' => '2024-02-30T10:00:00',
+        ]));
+
+        self::assertSame('', $normalized['starts_at']);
+    }
+
     /** @param array<string, string> $overrides */
     private function row(array $overrides = []): array
     {

@@ -1,0 +1,2 @@
+email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at
+char-impossible@example.com,First,Last,CS101,student,2024-02-30T10:00:00,2024-03-11T09:00:00,active,2024-02-11T08:00:00
