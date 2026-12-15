@@ -215,7 +215,6 @@ final class Import
                     ':source_updated_at' => $sourceUpdatedAt,
                 ]);
             } catch (\Throwable $th) {
-                var_dump([$enrolment, $email, $courseCode, $role]);
                 throw $th;
             }
 
