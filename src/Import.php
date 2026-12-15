@@ -7,6 +7,7 @@ namespace Dierz\EnrolmentSync;
 use DateTimeImmutable;
 use Dierz\EnrolmentSync\Core\Action;
 use Dierz\EnrolmentSync\Core\Csv\CsvReader;
+use Dierz\EnrolmentSync\Core\Persistence\EnrolmentRepository;
 use Dierz\EnrolmentSync\Core\Plan\FileIndex;
 use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
 use Dierz\EnrolmentSync\Core\Row\RowValidator;
@@ -18,6 +19,7 @@ final class Import
     private RowNormalizer $normalizer;
     private RowValidator $validator;
     private CsvReader $csvReader;
+    private EnrolmentRepository $repository;
     private PDO $pdo;
 
     // Streaming output state for the current run() - see beginOutput().
@@ -35,6 +37,7 @@ final class Import
         $this->normalizer = new RowNormalizer();
         $this->validator = new RowValidator();
         $this->csvReader = new CsvReader();
+        $this->repository = new EnrolmentRepository($this->pdo);
     }
 
     public function run(string $filename, string $format, bool $dryRun): void
@@ -172,24 +175,9 @@ final class Import
         $endsAt = $data['ends_at'];
         $sourceUpdatedAt = $data['source_updated_at'];
 
-        $stmt = $this->pdo->prepare(
-            'SELECT first_name, last_name, starts_at, ends_at, status, source_updated_at
-             FROM enrolments
-             WHERE email = :email
-               AND course_code = :course_code
-               AND "role" = :role
-             LIMIT 1'
-        );
+        $enrolment = $this->repository->find($email, $courseCode, $role);
 
-        $stmt->execute([
-            ':email' => $email,
-            ':course_code' => $courseCode,
-            ':role' => $role,
-        ]);
-
-        $enrolment = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        if ($enrolment === false) {
+        if ($enrolment === null) {
             if ($dryRun) {
                 return [
                     'action' => Action::Create,
@@ -197,26 +185,7 @@ final class Import
                 ];
             }
 
-            $insert = $this->pdo->prepare(
-                'INSERT INTO enrolments (email, first_name, last_name, course_code, "role", starts_at, ends_at, status, source_updated_at)
-                 VALUES (:email, :first_name, :last_name, :course_code, :role, :starts_at, :ends_at, :status, :source_updated_at)'
-            );
-
-            try {
-                $insert->execute([
-                    ':email' => $email,
-                    ':first_name' => $firstName,
-                    ':last_name' => $lastName,
-                    ':course_code' => $courseCode,
-                    ':role' => $role,
-                    ':starts_at' => $startsAt,
-                    ':ends_at' => $endsAt,
-                    ':status' => $status,
-                    ':source_updated_at' => $sourceUpdatedAt,
-                ]);
-            } catch (\Throwable $th) {
-                throw $th;
-            }
+            $this->repository->insert($data);
 
             return [
                 'action' => Action::Create,
@@ -254,30 +223,7 @@ final class Import
             ];
         }
 
-        $update = $this->pdo->prepare(
-            'UPDATE enrolments
-             SET first_name = :first_name,
-                 last_name = :last_name,
-                 starts_at = :starts_at,
-                 ends_at = :ends_at,
-                 status = :status,
-                 source_updated_at = :source_updated_at
-             WHERE email = :email
-               AND course_code = :course_code
-               AND "role" = :role'
-        );
-
-        $update->execute([
-            ':first_name' => $firstName,
-            ':last_name' => $lastName,
-            ':starts_at' => $startsAt,
-            ':ends_at' => $endsAt,
-            ':status' => $status,
-            ':source_updated_at' => $sourceUpdatedAt,
-            ':email' => $email,
-            ':course_code' => $courseCode,
-            ':role' => $role,
-        ]);
+        $this->repository->update($data);
 
         return [
             'action' => Action::Update,
