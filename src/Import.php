@@ -6,8 +6,8 @@ namespace Dierz\EnrolmentSync;
 
 use DateTimeImmutable;
 use Dierz\EnrolmentSync\Core\Action;
-use Dierz\EnrolmentSync\Core\Columns;
 use Dierz\EnrolmentSync\Core\Csv\CsvReader;
+use Dierz\EnrolmentSync\Core\Plan\FileIndex;
 use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
 use Dierz\EnrolmentSync\Core\Row\RowValidator;
 use Dierz\EnrolmentSync\Core\Reason;
@@ -39,24 +39,20 @@ final class Import
 
     public function run(string $filename, string $format, bool $dryRun): void
     {
-        // One flat map holds all per email+course state (one entry per
-        // key, not a nested array per key and not a second map), to keep
-        // memory down on 200k-row files. Pass 1 stores an int role
-        // bitmask per key. Pass 2 rewrites a single-role group's entry
-        // to a "mask|source_updated_at" string when its first row is
-        // seen; a string value therefore means "already seen in pass 2"
-        // and carries the first row's timestamp for the stale check.
-        // CsvReader throws CsvException on file-level errors before
-        // anything is printed.
-        $personCourseInfo = [];
+        // FileIndex holds the per email+course state in one flat map
+        // (see that class). CsvReader throws CsvException on
+        // file-level errors before anything is printed.
+        $fileIndex = new FileIndex();
 
         foreach ($this->csvReader->rows($filename) as $csvRow) {
             $normalized = $this->normalizer->normalize($csvRow['rawRow']);
 
             if ($this->validator->validate($csvRow['rawRow'], $normalized) === null) {
-                $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
-                $personCourseInfo[$personCourse] = ($personCourseInfo[$personCourse] ?? 0)
-                    | (1 << Columns::ROLES[$normalized['role']]);
+                $fileIndex->register(
+                    $normalized['email'],
+                    $normalized['course_code'],
+                    $normalized['role'],
+                );
             }
         }
 
@@ -78,37 +74,16 @@ final class Import
                 continue;
             }
 
-            $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
+            $inFile = $fileIndex->check(
+                $normalized['email'],
+                $normalized['course_code'],
+                $normalized['source_updated_at'],
+            );
 
-            $info = $personCourseInfo[$personCourse];
-
-            if (is_string($info)) {
-                [$roleMask, $firstSourceUpdatedAt] = explode('|', $info, 2);
-                $roleMask = (int) $roleMask;
-            } else {
-                $roleMask = $info;
-                $firstSourceUpdatedAt = null;
-            }
-
-            // More than one distinct role <=> more than one bit set.
-            if (($roleMask & ($roleMask - 1)) !== 0) {
-                $this->emitRow($csvRow['line'], Action::Conflict, Reason::RoleConflictInFile);
+            if ($inFile !== null) {
+                $this->emitRow($csvRow['line'], $inFile->action, $inFile->reason);
                 continue;
             }
-
-            if ($firstSourceUpdatedAt !== null) {
-                $isStale = new DateTimeImmutable($normalized['source_updated_at'])
-                    < new DateTimeImmutable($firstSourceUpdatedAt);
-
-                $this->emitRow(
-                    $csvRow['line'],
-                    Action::Skip,
-                    $isStale ? Reason::StaleSource : Reason::DuplicateInFile
-                );
-                continue;
-            }
-
-            $personCourseInfo[$personCourse] = $roleMask . '|' . $normalized['source_updated_at'];
 
             $saved = $this->processSaveRow($normalized, $dryRun);
 
