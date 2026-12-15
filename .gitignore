@@ -38,3 +38,14 @@ temp/
 Thumbs.db
 
 docs/internal/
+
+# Node / web (web/)
+node_modules/
+web/dist/
+web/coverage/
+web/.vite/
+*.tsbuildinfo
+npm-debug.log*
+.env.local
+.env.*.local
+.DS_Store
