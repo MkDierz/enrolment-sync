@@ -14,8 +14,15 @@ final class Import
     private string $sourceTimezone = "Pacific/Auckland";
     private const array ROLES = ['student' => 0, 'teacher' => 1, 'assistant' => 2];
     private const array REQUIRED_COLUMNS = [
-        'email', 'first_name', 'last_name', 'course_code', 'role',
-        'starts_at', 'ends_at', 'status', 'source_updated_at',
+        'email',
+        'first_name',
+        'last_name',
+        'course_code',
+        'role',
+        'starts_at',
+        'ends_at',
+        'status',
+        'source_updated_at',
     ];
     private PDO $pdo;
     public function __construct()
@@ -25,12 +32,6 @@ final class Import
 
     public function run(string $filename, string $format, bool $dryRun): void
     {
-        $outputPath = __DIR__ . '/../output.json';
-
-        if (is_file($outputPath)) {
-            unlink($outputPath);
-        }
-
         $result = [
             "rows" => []
         ];
@@ -38,142 +39,154 @@ final class Import
         $fileError = $this->checkFile($filename);
 
         if ($fileError !== null) {
-            fwrite(STDERR, "Error: {$fileError}\n");
-            file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+            $this->failRun($fileError, $result);
             return;
         }
 
         $rolesPerCourse = [];
 
-        if (($handle = fopen($filename, 'r')) !== false) {
-            $headers = fgetcsv($handle);
+        // Pass 1: collect the distinct roles per email+course from valid rows.
+        $opened = $this->openCsv($filename, $result);
 
-            if ($headers === false) {
-                fclose($handle);
-                fwrite(STDERR, "Error: Could not read header row (empty file?): {$filename}\n");
-                // echo json_encode($result);
-                file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
-                return;
-            }
-
-            $headers = $this->normalizeHeaders($headers);
-
-            $missingColumns = array_values(array_diff(self::REQUIRED_COLUMNS, $headers));
-
-            if ($missingColumns !== []) {
-                fclose($handle);
-                fwrite(STDERR, 'Error: Missing required columns: ' . implode(', ', $missingColumns) . "\n");
-                file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
-                return;
-            }
-
-            $headerCount = count($headers);
-            $lineNumber = 0;
-
-
-            while (($row = fgetcsv($handle)) !== false) {
-                $lineNumber++;
-
-                if ($row === [null] || $row === []) {
-                    continue;
-                }
-
-                // normalized extra columns
-                $paddedRow = array_pad(array_slice($row, 0, $headerCount), $headerCount, null);
-
-                $rawRow = array_combine($headers, $paddedRow);
-                $normalized = $this->normalizeRow($rawRow);
-                $invalidReason = $this->validateRow($rawRow, $normalized);
-
-                if ($invalidReason == null) {
-                    $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
-                    $rolesPerCourse[$personCourse][$normalized['role']] = true;
-                }
-            }
-        } else {
-            fwrite(STDERR, "Error: Could not open file: {$filename}\n");
-            file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+        if ($opened === null) {
             return;
         }
 
+        [$handle, $headers] = $opened;
 
+        foreach ($this->iterateRows($handle, $headers) as $csvRow) {
+            $normalized = $csvRow['normalized'];
 
-        if (($handle = fopen($filename, 'r')) !== false) {
-            $headers = fgetcsv($handle);
-
-            if ($headers === false) {
-                fclose($handle);
-                fwrite(STDERR, "Error: Could not read header row (empty file?): {$filename}\n");
-                // echo json_encode($result);
-                file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
-                return;
-            }
-
-            $headers = $this->normalizeHeaders($headers);
-
-            $missingColumns = array_values(array_diff(self::REQUIRED_COLUMNS, $headers));
-
-            if ($missingColumns !== []) {
-                fclose($handle);
-                fwrite(STDERR, 'Error: Missing required columns: ' . implode(', ', $missingColumns) . "\n");
-                file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
-                return;
-            }
-
-            $headerCount = count($headers);
-            $lineNumber = 0;
-
-            while (($row = fgetcsv($handle)) !== false) {
-                $lineNumber++;
-
-                if ($row === [null] || $row === []) {
-                    continue;
-                }
-
-                // normalized extra columns
-                $paddedRow = array_pad(array_slice($row, 0, $headerCount), $headerCount, null);
-
-                $rawRow = array_combine($headers, $paddedRow);
-                $normalized = $this->normalizeRow($rawRow);
-
-                $invalidReason = $this->validateRow($rawRow, $normalized);
-
-                if ($invalidReason !== null) {
-                    $result['rows'][] = [
-                        'line' => $lineNumber,
-                        'action' => 'skip',
-                        'reason' => $invalidReason
-                    ];
-                    continue;
-                }
-
+            if ($this->validateRow($csvRow['rawRow'], $normalized) === null) {
                 $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
-
-                if (count($rolesPerCourse[$personCourse]) > 1) {
-                    $result['rows'][] = [
-                        'line' => $lineNumber,
-                        'action' => 'conflict',
-                        'reason' => 'role_conflict_in_file'
-                    ];
-                    continue;
-                }
-
-
-                $saved = $this->processSaveRow($normalized);
-
-                $result['rows'][] = [
-                    'line' => $lineNumber,
-                    'action' => $saved['action'],
-                    'reason' => $saved['reason']
-                ];
+                $rolesPerCourse[$personCourse][self::ROLES[$normalized['role']]] = true;
             }
-
-            fclose($handle);
         }
 
-        // echo json_encode($result);
-        file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+        fclose($handle);
+
+        // Pass 2: validate, check role conflicts, then save (or preview in dry-run).
+        $opened = $this->openCsv($filename, $result);
+
+        if ($opened === null) {
+            return;
+        }
+
+        [$handle, $headers] = $opened;
+
+        foreach ($this->iterateRows($handle, $headers) as $csvRow) {
+            $normalized = $csvRow['normalized'];
+
+            $invalidReason = $this->validateRow($csvRow['rawRow'], $normalized);
+
+            if ($invalidReason !== null) {
+                $this->appendRow($result, $csvRow['line'], 'skip', $invalidReason);
+                continue;
+            }
+
+            $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
+
+            if (count($rolesPerCourse[$personCourse]) > 1) {
+                $this->appendRow($result, $csvRow['line'], 'conflict', 'role_conflict_in_file');
+                continue;
+            }
+
+            $saved = $this->processSaveRow($normalized, $dryRun);
+
+            $this->appendRow($result, $csvRow['line'], $saved['action'], $saved['reason']);
+        }
+
+        fclose($handle);
+
+        echo json_encode($result);
     }
+
+    /** Report a file-level error and output the current result. */
+    private function failRun(string $message, array $result): void
+    {
+        fwrite(STDERR, "Error: {$message}\n");
+        echo json_encode($result);
+    }
+
+    /**
+     * Open the CSV file and validate its header row.
+     * Returns [handle, headers] on success; on failure the error has
+     * already been reported via failRun() and null is returned.
+     *
+     * @return ?array{0: resource, 1: list<string>}
+     */
+    private function openCsv(string $filename, array $result): ?array
+    {
+        $handle = fopen($filename, 'r');
+
+        if ($handle === false) {
+            $this->failRun("Could not open file: {$filename}", $result);
+            return null;
+        }
+
+        $headers = fgetcsv($handle);
+
+        if ($headers === false) {
+            fclose($handle);
+            $this->failRun("Could not read header row (empty file?): {$filename}", $result);
+            return null;
+        }
+
+        $headers = $this->normalizeHeaders($headers);
+
+        $missingColumns = array_values(array_diff(self::REQUIRED_COLUMNS, $headers));
+
+        if ($missingColumns !== []) {
+            fclose($handle);
+            $this->failRun('Missing required columns: ' . implode(', ', $missingColumns), $result);
+            return null;
+        }
+
+        return [$handle, $headers];
+    }
+
+    /**
+     * Yield each data row of an open CSV handle. Blank lines are
+     * skipped, but still consume a line number.
+     *
+     * @param resource $handle
+     * @param list<string> $headers
+     * @return iterable<array{line: int, rawRow: array, normalized: array}>
+     */
+    private function iterateRows($handle, array $headers): iterable
+    {
+        $headerCount = count($headers);
+        $lineNumber = 0;
+
+        while (($row = fgetcsv($handle)) !== false) {
+            $lineNumber++;
+
+            if ($row === [null] || $row === []) {
+                continue;
+            }
+
+            // normalized extra columns
+            $paddedRow = array_pad(array_slice($row, 0, $headerCount), $headerCount, null);
+
+            $rawRow = array_combine($headers, $paddedRow);
+
+            yield [
+                'line' => $lineNumber,
+                'rawRow' => $rawRow,
+                'normalized' => $this->normalizeRow($rawRow),
+            ];
+        }
+    }
+
+    private function appendRow(array &$result, int $line, string $action, string $reason): void
+    {
+        $result['rows'][] = [
+            'line' => $line,
+            'action' => $action,
+            'reason' => $reason,
+        ];
+    }
+
     /** Returns an error message if $filename cannot be used as input, or null if it can. */
     private function checkFile(string $filename): ?string
     {
@@ -198,7 +211,7 @@ final class Import
         $headers[0] = ltrim((string) ($headers[0] ?? ''), "\xEF\xBB\xBF");
 
         return array_map(
-            static fn ($header): string => strtolower(trim((string) $header)),
+            static fn($header): string => strtolower(trim((string) $header)),
             $headers,
         );
     }
@@ -315,19 +328,7 @@ final class Import
      */
     private function validateRow(array $rawRow, array $normalized): ?string
     {
-        $requiredFields = [
-            'email',
-            'first_name',
-            'last_name',
-            'course_code',
-            'role',
-            'starts_at',
-            'ends_at',
-            'status',
-            'source_updated_at',
-        ];
-
-        foreach ($requiredFields as $field) {
+        foreach (self::REQUIRED_COLUMNS as $field) {
             if (trim((string) ($rawRow[$field] ?? '')) === '') {
                 return 'missing_field';
             }
@@ -337,7 +338,7 @@ final class Import
             return 'invalid_email';
         }
 
-        if (!in_array($normalized['role'], ['student', 'teacher', 'assistant'], true)) {
+        if (!array_key_exists($normalized['role'], self::ROLES)) {
             return 'invalid_role';
         }
 
@@ -368,8 +369,11 @@ final class Import
      * - Stored row exists, incoming is newer or equal, but every field
      *   is identical: no write, returns unchanged/ok.
      * - Otherwise: UPDATE the stored row, returns update/ok.
+     *
+     * In dry-run mode the same classification is returned, but no
+     * INSERT or UPDATE is executed, so the database is not modified.
      */
-    private function processSaveRow(array $data): array
+    private function processSaveRow(array $data, bool $dryRun = false): array
     {
         $email = $data['email'];
         $firstName = $data['first_name'];
@@ -399,6 +403,13 @@ final class Import
         $enrolment = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if ($enrolment === false) {
+            if ($dryRun) {
+                return [
+                    'action' => 'create',
+                    'reason' => 'ok'
+                ];
+            }
+
             $insert = $this->pdo->prepare(
                 'INSERT INTO enrolments (email, first_name, last_name, course_code, "role", starts_at, ends_at, status, source_updated_at)
                  VALUES (:email, :first_name, :last_name, :course_code, :role, :starts_at, :ends_at, :status, :source_updated_at)'
@@ -446,6 +457,13 @@ final class Import
         if ($unchanged) {
             return [
                 'action' => 'unchanged',
+                'reason' => 'ok'
+            ];
+        }
+
+        if ($dryRun) {
+            return [
+                'action' => 'update',
                 'reason' => 'ok'
             ];
         }

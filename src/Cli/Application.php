@@ -130,13 +130,13 @@ final class Application
     {
         $file = $args->get("file");
         $format = $args->get("format");
-        $dry_run = $args->get("dry-run");
+        $dryRun = $args->flag("dry-run");
 
         $import = new Import();
 
-        $import->run($file, $format, $dry_run == 1);
+        $import->run($file, $format, $dryRun);
 
-        return 1;
+        return 0;
     }
 
     private function runCreateSchema(ParsedArgs $args): int
