@@ -7,6 +7,7 @@ namespace Dierz\EnrolmentSync;
 use DateTimeImmutable;
 use Dierz\EnrolmentSync\Core\Action;
 use Dierz\EnrolmentSync\Core\Columns;
+use Dierz\EnrolmentSync\Core\Csv\CsvReader;
 use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
 use Dierz\EnrolmentSync\Core\Row\RowValidator;
 use Dierz\EnrolmentSync\Core\Reason;
@@ -16,6 +17,7 @@ final class Import
 {
     private RowNormalizer $normalizer;
     private RowValidator $validator;
+    private CsvReader $csvReader;
     private PDO $pdo;
 
     // Streaming output state for the current run() - see beginOutput().
@@ -32,17 +34,11 @@ final class Import
         $this->pdo = (new Database())->connect();
         $this->normalizer = new RowNormalizer();
         $this->validator = new RowValidator();
+        $this->csvReader = new CsvReader();
     }
 
     public function run(string $filename, string $format, bool $dryRun): void
     {
-        $fileError = $this->checkFile($filename);
-
-        if ($fileError !== null) {
-            $this->failRun($fileError);
-            return;
-        }
-
         // One flat map holds all per email+course state (one entry per
         // key, not a nested array per key and not a second map), to keep
         // memory down on 200k-row files. Pass 1 stores an int role
@@ -50,17 +46,12 @@ final class Import
         // to a "mask|source_updated_at" string when its first row is
         // seen; a string value therefore means "already seen in pass 2"
         // and carries the first row's timestamp for the stale check.
+        // CsvReader throws CsvException on file-level errors before
+        // anything is printed.
         $personCourseInfo = [];
-        $opened = $this->openCsv($filename);
 
-        if ($opened === null) {
-            return;
-        }
-
-        [$handle, $headers] = $opened;
-
-        foreach ($this->iterateRows($handle, $headers) as $csvRow) {
-            $normalized = $csvRow['normalized'];
+        foreach ($this->csvReader->rows($filename) as $csvRow) {
+            $normalized = $this->normalizer->normalize($csvRow['rawRow']);
 
             if ($this->validator->validate($csvRow['rawRow'], $normalized) === null) {
                 $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
@@ -69,22 +60,16 @@ final class Import
             }
         }
 
-        fclose($handle);
-
         // Pass 2: validate, check role conflicts and in-file duplicates,
-        // then save (or preview in dry-run).
-        $opened = $this->openCsv($filename);
-
-        if ($opened === null) {
-            return;
-        }
-
-        [$handle, $headers] = $opened;
+        // then save (or preview in dry-run). rows() re-opens the file
+        // and validates its header before beginOutput(), so file-level
+        // errors still print nothing.
+        $rows = $this->csvReader->rows($filename);
 
         $this->beginOutput($format);
 
-        foreach ($this->iterateRows($handle, $headers) as $csvRow) {
-            $normalized = $csvRow['normalized'];
+        foreach ($rows as $csvRow) {
+            $normalized = $this->normalizer->normalize($csvRow['rawRow']);
 
             $invalidReason = $this->validator->validate($csvRow['rawRow'], $normalized);
 
@@ -130,19 +115,7 @@ final class Import
             $this->emitRow($csvRow['line'], $saved['action'], $saved['reason']);
         }
 
-        fclose($handle);
-
         $this->finishOutput();
-    }
-
-    /**
-     * Report a file-level error on STDERR. No result is printed -
-     * this only runs before any rows are read, so there are no
-     * rows to report yet.
-     */
-    private function failRun(string $message): void
-    {
-        fwrite(STDERR, "Error: {$message}\n");
     }
 
     /**
@@ -196,105 +169,6 @@ final class Import
             . ', unchanged: ' . $this->outputCounts['unchanged']
             . ', skip: ' . $this->outputCounts['skip']
             . ', conflict: ' . $this->outputCounts['conflict'] . "\n";
-    }
-
-    /**
-     * Open the CSV file and validate its header row.
-     * Returns [handle, headers] on success; on failure the error has
-     * already been reported via failRun() and null is returned.
-     *
-     * @return ?array{0: resource, 1: list<string>}
-     */
-    private function openCsv(string $filename): ?array
-    {
-        $handle = fopen($filename, 'r');
-
-        if ($handle === false) {
-            $this->failRun("Could not open file: {$filename}");
-            return null;
-        }
-
-        $headers = fgetcsv($handle);
-
-        if ($headers === false) {
-            fclose($handle);
-            $this->failRun("Could not read header row (empty file?): {$filename}");
-            return null;
-        }
-
-        $headers = $this->normalizeHeaders($headers);
-
-        $missingColumns = array_values(array_diff(Columns::REQUIRED_COLUMNS, $headers));
-
-        if ($missingColumns !== []) {
-            fclose($handle);
-            $this->failRun('Missing required columns: ' . implode(', ', $missingColumns));
-            return null;
-        }
-
-        return [$handle, $headers];
-    }
-
-    /**
-     * Yield each data row of an open CSV handle. Blank lines are
-     * skipped, but still consume a line number.
-     *
-     * @param resource $handle
-     * @param list<string> $headers
-     * @return iterable<array{line: int, rawRow: array, normalized: array}>
-     */
-    private function iterateRows($handle, array $headers): iterable
-    {
-        $headerCount = count($headers);
-        $lineNumber = 0;
-
-        while (($row = fgetcsv($handle)) !== false) {
-            $lineNumber++;
-
-            if ($row === [null] || $row === []) {
-                continue;
-            }
-
-            // normalized extra columns
-            $paddedRow = array_pad(array_slice($row, 0, $headerCount), $headerCount, null);
-
-            $rawRow = array_combine($headers, $paddedRow);
-
-            yield [
-                'line' => $lineNumber,
-                'rawRow' => $rawRow,
-                'normalized' => $this->normalizer->normalize($rawRow),
-            ];
-        }
-    }
-
-    /** Returns an error message if $filename cannot be used as input, or null if it can. */
-    private function checkFile(string $filename): ?string
-    {
-        if (is_dir($filename)) {
-            return "Path is a directory, not a file: {$filename}";
-        }
-
-        if (!is_file($filename)) {
-            return "File not found: {$filename}";
-        }
-
-        if (!is_readable($filename)) {
-            return "File is not readable: {$filename}";
-        }
-
-        return null;
-    }
-
-    /** Trim, lowercase and strip a leading BOM from header names. Extra columns are kept. */
-    private function normalizeHeaders(array $headers): array
-    {
-        $headers[0] = ltrim((string) ($headers[0] ?? ''), "\xEF\xBB\xBF");
-
-        return array_map(
-            static fn($header): string => strtolower(trim((string) $header)),
-            $headers,
-        );
     }
 
     /**
