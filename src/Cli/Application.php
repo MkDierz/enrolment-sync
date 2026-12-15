@@ -132,8 +132,6 @@ final class Application
         $format = $args->get("format");
         $dry_run = $args->get("dry-run");
 
-        var_dump($file, $format, $dry_run);
-
         $import = new Import();
 
         $import->run($file, $format, $dry_run == 1);

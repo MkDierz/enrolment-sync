@@ -29,10 +29,11 @@
   plus delegation); CLI parsing/dispatch lives in `src/Cli/` (`Parser`,
   `ParsedArgs`, `Application`). Add a command by adding one entry to
   `Application::$commands` (usage, option spec, required, handler).
-  `create-schema` connects via PDO (`DB_HOST`/`DB_PORT`/`DB_USER`/
-  `DB_PASSWORD`/`DB_NAME`, see `src/GenerateSchema.php` and
-  `src/schema.sql`) and creates the `enrolments` table if missing. `import` is still a placeholder - no CSV
-  parsing or apply logic yet.
+  `create-schema` uses the reusable PDO connection in `src/Database.php`
+  (`DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_NAME`) to run
+  `src/schema.sql`, creating the `enrolments` table if missing. `import`
+  (`src/Import.php`) is still a placeholder with a commented `Database`
+  usage example - no CSV parsing or apply logic yet.
 - `src/test.php` is an empty placeholder; `web/` is empty.
   `docker-compose.yml` services `api`/`web` are placeholders (`php -v` /
   `node -v`). No test/lint runner is configured yet - do not invent commands.
