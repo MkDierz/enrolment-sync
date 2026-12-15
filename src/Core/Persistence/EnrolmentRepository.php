@@ -64,8 +64,14 @@ final class EnrolmentRepository
         ]);
     }
 
-    /** @param array<string, mixed> $row a normalized enrolment row */
-    public function update(array $row): void
+    /**
+     * Update one row, but only when the stored source_updated_at is
+     * not newer than the incoming one. Returns the number of rows
+     * affected (0 when the guard rejected the update).
+     *
+     * @param array<string, mixed> $row a normalized enrolment row
+     */
+    public function update(array $row): int
     {
         $stmt = $this->pdo->prepare(
             'UPDATE enrolments
@@ -77,7 +83,8 @@ final class EnrolmentRepository
                  source_updated_at = :source_updated_at
              WHERE email = :email
                AND course_code = :course_code
-               AND "role" = :role',
+               AND "role" = :role
+               AND source_updated_at <= :guard_source_updated_at',
         );
 
         $stmt->execute([
@@ -90,6 +97,9 @@ final class EnrolmentRepository
             ':email' => $row['email'],
             ':course_code' => $row['course_code'],
             ':role' => $row['role'],
+            ':guard_source_updated_at' => $row['source_updated_at'],
         ]);
+
+        return $stmt->rowCount();
     }
 }

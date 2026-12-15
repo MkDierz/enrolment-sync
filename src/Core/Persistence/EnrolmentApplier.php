@@ -24,7 +24,18 @@ final class EnrolmentApplier
         if ($classification->action === Action::Create) {
             $this->repository->insert($this->row($classification));
         } elseif ($classification->action === Action::Update) {
-            $this->repository->update($this->row($classification));
+            $row = $this->row($classification);
+
+            // The repository update is guarded by source_updated_at;
+            // zero affected rows means the stored row changed (or
+            // vanished) since classification. Refuse to overwrite.
+            if ($this->repository->update($row) === 0) {
+                throw new RuntimeException(
+                    "Refusing to overwrite enrolment for {$row['email']}"
+                    . " course {$row['course_code']} role {$row['role']}:"
+                    . ' the stored row changed since it was classified',
+                );
+            }
         }
     }
 
