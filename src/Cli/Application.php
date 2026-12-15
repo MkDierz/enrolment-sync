@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dierz\EnrolmentSync\Cli;
 
+use Dierz\EnrolmentSync\Core\Csv\CsvException;
 use Dierz\EnrolmentSync\Import;
 use Dierz\EnrolmentSync\GenerateSchema;
 
@@ -132,9 +133,15 @@ final class Application
         $format = $args->get("format");
         $dryRun = $args->flag("dry-run");
 
-        $import = new Import();
+        try {
+            $import = new Import();
 
-        $import->run($file, $format, $dryRun);
+            $import->run($file, $format, $dryRun);
+        } catch (CsvException $e) {
+            fwrite(STDERR, "Error: {$e->getMessage()}\n");
+
+            return 1;
+        }
 
         return 0;
     }
