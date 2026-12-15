@@ -7,6 +7,21 @@ than guess"), and I wrote the plan documents the agent worked
 from. An AI coding agent implemented most of the code in phases 2
 to 4 below. The split of credit, honestly:
 
+## Background - second attempt, built from the ground up
+
+This is my second attempt at this project. On the previous
+attempt the AI kept over-complicating things and started
+creating files and folders the project did not need yet, before
+the core behaviour even worked. This time I deliberately built
+from the ground up myself: I started with a simple script that
+worked end to end as one file, and did the manual coding and
+research on the base code - CSV parsing, name/email
+normalisation, the validation and classification rules, and the
+database save - before delegating anything. Only once that base
+worked did I have the agent refactor it into modules, and only
+after that did we layer on the HTTP API, the web UI and the
+unit tests, in that order.
+
 ## Phase 1 - base core (my code, with disclosed AI help)
 
 I built the first working version myself: the CLI (`bin/sync`),
