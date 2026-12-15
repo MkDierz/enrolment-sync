@@ -202,7 +202,7 @@ final class ImportController
             foreach ((new CsvReader())->rows($this->store->uploadPath($id)) as $row) {
                 if ($headers === null) {
                     $headers = array_keys($row['rawRow']);
-                    fputcsv($out, [...$headers, 'line', 'action', 'reason']);
+                    fputcsv($out, [...$headers, 'line', 'action', 'reason'], ',', '"', '\\', "\n");
                 }
 
                 while (
@@ -225,7 +225,7 @@ final class ImportController
                         $nextOutcome['line'],
                         $nextOutcome['action'],
                         $nextOutcome['reason'],
-                    ]);
+                    ], ',', '"', '\\', "\n");
                 }
 
                 if (
@@ -236,7 +236,7 @@ final class ImportController
             }
 
             if ($headers === null) {
-                fputcsv($out, [...$this->readHeader($this->store->uploadPath($id)), 'line', 'action', 'reason']);
+                fputcsv($out, [...$this->readHeader($this->store->uploadPath($id)), 'line', 'action', 'reason'], ',', '"', '\\', "\n");
             }
         } finally {
             fclose($outcomesHandle);
