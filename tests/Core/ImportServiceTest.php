@@ -15,7 +15,9 @@ use Dierz\EnrolmentSync\Core\Row\RowValidator;
 use Dierz\EnrolmentSync\Core\RowOutcome;
 use Dierz\EnrolmentSync\Tests\Support\TestDatabase;
 use PDO;
+use PDOException;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 final class ImportServiceTest extends TestCase
 {
@@ -91,6 +93,85 @@ final class ImportServiceTest extends TestCase
         self::assertSame($afterFirst, $this->snapshot());
     }
 
+    public function testSecondApplyIsRefusedWhileLockIsHeld(): void
+    {
+        $settings = TestDatabase::settings();
+        $otherPdo = new PDO(
+            'pgsql:host=' . $settings['host'] . ';port=' . $settings['port']
+                . ';dbname=' . $settings['database'],
+            $settings['user'],
+            $settings['password'],
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+        );
+        $otherLock = new ImportLock($otherPdo);
+        $otherLock->acquire();
+
+        $file = $this->csvFile();
+
+        try {
+            // Preview takes no write lock, so it still works.
+            self::assertCount(3, $this->outcomes($this->service->preview($file)));
+
+            try {
+                $this->outcomes($this->service->apply($file));
+                self::fail('Expected a RuntimeException');
+            } catch (RuntimeException $e) {
+                self::assertStringContainsString('Another import is already running', $e->getMessage());
+            }
+
+            // The refused apply wrote nothing and did no harm.
+            self::assertSame(0, $this->countRows());
+        } finally {
+            $otherLock->release();
+        }
+
+        // Once released, the same apply succeeds.
+        $this->outcomes($this->service->apply($file));
+        self::assertSame(2, $this->countRows());
+    }
+
+    public function testFailedApplyRollsBackEveryWrite(): void
+    {
+        $file = $this->tempCsv(implode("\n", [
+            'email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at',
+            'good1@example.com,First,Last,CS201,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00',
+            'boom@example.com,First,Last,CS202,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00',
+            'good2@example.com,First,Last,CS203,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00',
+            '',
+        ]));
+
+        $this->pdo->exec(
+            "CREATE OR REPLACE FUNCTION fail_on_boom_insert() RETURNS trigger AS \$\$
+             BEGIN
+                 IF NEW.email = 'boom@example.com' THEN
+                     RAISE EXCEPTION 'boom insert';
+                 END IF;
+                 RETURN NEW;
+             END;
+             \$\$ LANGUAGE plpgsql",
+        );
+        $this->pdo->exec('DROP TRIGGER IF EXISTS fail_on_boom ON enrolments');
+        $this->pdo->exec(
+            'CREATE TRIGGER fail_on_boom BEFORE INSERT ON enrolments'
+            . ' FOR EACH ROW EXECUTE FUNCTION fail_on_boom_insert()',
+        );
+
+        try {
+            try {
+                $this->outcomes($this->service->apply($file));
+                self::fail('Expected a PDOException');
+            } catch (PDOException $e) {
+                self::assertStringContainsString('boom insert', $e->getMessage());
+            }
+
+            // The good row written before the failure was rolled back too.
+            self::assertSame(0, $this->countRows());
+        } finally {
+            $this->pdo->exec('DROP TRIGGER IF EXISTS fail_on_boom ON enrolments');
+            $this->pdo->exec('DROP FUNCTION IF EXISTS fail_on_boom_insert()');
+        }
+    }
+
     private function makeService(EnrolmentRepository $repository): ImportService
     {
         return new ImportService(
@@ -150,10 +231,7 @@ final class ImportServiceTest extends TestCase
 
     private function csvFile(): string
     {
-        $path = sys_get_temp_dir() . '/import-service-test-' . uniqid() . '.csv';
-        $this->tempFiles[] = $path;
-
-        file_put_contents($path, implode("\n", [
+        return $this->tempCsv(implode("\n", [
             'email,first_name,last_name,course_code,role,starts_at,ends_at,status,source_updated_at',
             // Update of the seeded row: newer source_updated_at, changed name.
             'alice@example.com,Changed,Original,CS101,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-12T08:00:00',
@@ -163,6 +241,13 @@ final class ImportServiceTest extends TestCase
             'not-an-email,First,Last,CS103,student,2026-03-11T09:00:00,2026-11-11T17:00:00,active,2026-02-11T08:00:00',
             '',
         ]));
+    }
+
+    private function tempCsv(string $content): string
+    {
+        $path = sys_get_temp_dir() . '/import-service-test-' . uniqid() . '.csv';
+        $this->tempFiles[] = $path;
+        file_put_contents($path, $content);
 
         return $path;
     }
