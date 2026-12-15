@@ -1,0 +1,142 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dierz\EnrolmentSync\Cli;
+
+use InvalidArgumentException;
+
+/**
+ * CLI entrypoint logic: command dispatch, usage and error exit codes.
+ *
+ * To add a command, add one entry to $this->commands in __construct():
+ * its usage line, its option spec for Parser, any required options, and
+ * a handler receiving the ParsedArgs and returning an exit code.
+ * Exit codes: 0 ok/help, 2 usage error, 1 runtime/not-yet-implemented.
+ */
+final class Application
+{
+    /**
+     * @var array<string, array{
+     *     usage: string,
+     *     options: array<string, array{takesValue?: bool, allowed?: list<string>, default?: string}>,
+     *     required: list<string>,
+     *     handler: callable(ParsedArgs): int
+     * }>
+     */
+    private array $commands;
+
+    public function __construct(
+        private readonly Parser $parser = new Parser(),
+    ) {
+        $this->commands = [
+            'import' => [
+                'usage' => 'php bin/sync import --file <csv> [--dry-run] [--format=json|text]',
+                'options' => [
+                    'file' => ['takesValue' => true],
+                    'dry-run' => ['takesValue' => false],
+                    'format' => [
+                        'takesValue' => true,
+                        'allowed' => ['json', 'text'],
+                        'default' => 'text',
+                    ],
+                ],
+                'required' => ['file'],
+                'handler' => fn (ParsedArgs $args): int => $this->runImport($args),
+            ],
+            'create-schema' => [
+                'usage' => 'php bin/sync create-schema',
+                'options' => [],
+                'required' => [],
+                'handler' => fn (ParsedArgs $args): int => $this->runCreateSchema($args),
+            ],
+        ];
+    }
+
+    /** @param list<string> $args arguments after the script name */
+    public function run(array $args): int
+    {
+        if ($args === []) {
+            return $this->fail('A command is required.');
+        }
+
+        $command = $args[0];
+        $rest = array_slice($args, 1);
+
+        if ($command === '--help' || $command === '-h') {
+            $this->usage(STDOUT);
+
+            return 0;
+        }
+
+        if (!isset($this->commands[$command])) {
+            return $this->fail("Unknown command: {$command}");
+        }
+
+        if ($rest === ['--help'] || $rest === ['-h']) {
+            $this->usage(STDOUT);
+
+            return 0;
+        }
+
+        $spec = $this->commands[$command];
+
+        try {
+            if ($spec['options'] === [] && $rest !== []) {
+                throw new InvalidArgumentException("{$command} takes no arguments.");
+            }
+
+            $parsed = $this->parser->parse($rest, $spec['options']);
+
+            foreach ($spec['required'] as $name) {
+                if (!$parsed->has($name)) {
+                    throw new InvalidArgumentException("--{$name} is required.");
+                }
+            }
+        } catch (InvalidArgumentException $e) {
+            return $this->fail($e->getMessage());
+        }
+
+        return ($spec['handler'])($parsed);
+    }
+
+    /** @param resource $stream */
+    private function usage($stream): void
+    {
+        fwrite($stream, "Usage:\n");
+
+        foreach ($this->commands as $spec) {
+            fwrite($stream, "  {$spec['usage']}\n");
+        }
+
+        fwrite($stream, "  php bin/sync --help\n\n");
+    }
+
+    /** @param resource $stream */
+    private function fail(string $message): int
+    {
+        fwrite(STDERR, "Error: {$message}\n\n");
+        $this->usage(STDERR);
+
+        return 2;
+    }
+
+    private function runImport(ParsedArgs $args): int
+    {
+        // TODO: import pipeline (parse -> validate -> diff preview -> apply).
+        // Not yet implemented (later step). Parsed input is available via
+        // $args->get('file'), $args->flag('dry-run'), $args->get('format').
+        // Errors go to STDERR so that --format=json keeps STDOUT as pure JSON.
+        fwrite(STDERR, "Not yet implemented: import\n");
+
+        return 1;
+    }
+
+    private function runCreateSchema(ParsedArgs $args): int
+    {
+        // TODO: create the database schema. Not yet implemented (next step).
+        fwrite(STDERR, "Not yet implemented: create-schema\n");
+
+        return 1;
+    }
+}

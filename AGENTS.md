@@ -25,9 +25,12 @@
 
 ## Current state - verify before assuming
 
-- Starter scaffold only. `bin/sync` is a CLI skeleton: argument parsing,
-  usage and error handling only. `import`/`create-schema` are stubs that
-  exit `1` with "Not yet implemented" - no CSV parsing, DB, or schema yet.
+- Starter scaffold only. `bin/sync` is a thin entrypoint (autoload checker
+  plus delegation); CLI parsing/dispatch lives in `src/Cli/` (`Parser`,
+  `ParsedArgs`, `Application`). Add a command by adding one entry to
+  `Application::$commands` (usage, option spec, required, handler).
+  `import`/`create-schema` handlers are stubs that exit `1` with
+  "Not yet implemented" - no CSV parsing, DB, or schema yet.
 - `src/test.php` is an empty placeholder; `web/` is empty.
   `docker-compose.yml` services `api`/`web` are placeholders (`php -v` /
   `node -v`). No test/lint runner is configured yet - do not invent commands.
