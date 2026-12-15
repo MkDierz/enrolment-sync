@@ -1,29 +1,167 @@
 # Decisions
 
-- Ignored and removed unrelated hidden-identifier comments in `docker-compose.yml` and `docs/CONVENTIONS.md` instructing an agent to embed identifiers secretly. They are not in the brief or my request and do not help the codebase.
-- invalid role/status reason codes: the brief enumerates the allowed roles and statuses and lists only eight reason codes, with no code for a value outside those sets. Resolved by rejecting such rows as skip/missing_field instead of inventing invalid_role/invalid_status codes that would break the stated JSON reason contract.
-- duplicate_in_file and stale_source within a file: the first valid row for an email+course+role wins. A later valid row with the same key is skip/duplicate_in_file, or skip/stale_source when its source_updated_at is older than the first row's (later rows are compared with the first row, not with skipped duplicates, and the in-file check runs before the database save). stale_source is also used when the incoming row is older than the stored database row, per the never-overwrite-with-older rule.
-- duplicate versus role conflict overlap: the brief does not say which wins when the same email+course has both a repeated role and another role. Resolved in favour of role_conflict_in_file for every valid row in such a group, including repeated same-role rows, because the brief says every such row is a conflict. duplicate_in_file therefore only applies where the email+course uses a single role in the file.
-- database rows missing from the file: "the database must match the file" could be read as deleting stored enrolments that are not listed in the file. Chosen: never delete. The brief defines no delete action and a partial export file deleting everything else would be destructive, so imports only create or update rows present in the file and leave other stored rows untouched.
-- text output shape and file-level exit code: the brief specifies only the JSON shape, so text mode prints one "Line N: action (reason)" line per row plus a final "Summary:" counts line. File-level errors print nothing to STDOUT, go to STDERR, and exit 1 (usage errors exit 2).
-- on file-level errors (missing/unreadable file, empty file, missing required columns) nothing is printed to STDOUT - failRun() only runs before any rows are read, so printing empty rows or a zero summary would be misleading. The error goes to STDERR only; row-level problems are still reported as rows in the normal output
-- strict timestamp parsing: a lenient parser silently rolled impossible values over (2024-02-30 became March 1), so such rows never reported bad_date. Timestamps are now parsed with createFromFormat and any warning or error rejects the value. Accepted shapes are the brief's local ISO datetime with no offset, the same with an offset or Z (converted from that offset to UTC), and a date-only value (read as midnight in Pacific/Auckland). Other shapes such as 04/01/2026 10:22 are rejected as bad_date; this changed sample/small.csv line 77 from create to skip/bad_date.
-- DST gap and overlap: a local time inside the spring-forward gap does not exist (for example 02:30 on the day clocks jump 02:00 to 03:00), so it is rejected as bad_date rather than silently shifted; this changed sample/small.csv lines 611 and 678 (ends_at 02:00 on spring-forward days) from create to skip/bad_date. A local time in the autumn-back overlap exists twice; PHP resolves it to the second (standard time) occurrence and that instant is used.
-- ragged CSV rows: a data row with fewer columns than the header is padded with nulls (validation then reports the padded fields as missing_field for that row), and a row with more columns than the header has the extras sliced away, matching extra named columns which are ignored. Rejecting the whole file for one ragged row would lose every good row in a messy real-world file. Duplicate header names after normalization are a file-level error instead, because the columns could not be told apart at all.
-- blank lines in the CSV are skipped but still consume a data line number, so reported line numbers match the data rows a person counts in the file.
-- FileIndex key separator: the per email+course key joins the parts with a NUL byte. A validated email cannot contain a NUL byte and a course code read from one CSV line cannot either in practice, whereas the previous "|" separator could in theory appear inside a course code and make two different pairs collide.
-- failure midway during apply: outcomes are streamed as rows are classified, before the final commit, so a failure part-way through may already have printed some outcome rows. On such a failure the transaction is rolled back so nothing is written, the error goes to STDERR, and the CLI exits non-zero; the error message makes clear that nothing was written. Preview never takes the write lock.
-- performance measurement: importing a generated 200,000-row file (all distinct keys) and the 200,000-row sample/big.csv under memory_limit=128M peaked at about 65MB RSS, well under the limit, so the FileIndex flat-map keys were not shrunk to hashes - the measurement did not show a need. Lookups and writes are batched 500 rows at a time.
-- HTTP preview storage: previews and results are stored on disk under IMPORT_STORAGE_DIR/{id}/ (upload.csv, preview.jsonl, result.jsonl, plus per-stage totals JSON), one JSON outcome per line written as the core streams. Nothing is kept only in memory, so a 200,000-row preview fits the 128M limit. A stage file appears only when its run completes (written to a temp file and renamed), so a failed preview or apply leaves no partial stage behind.
-- preview/apply drift: apply re-classifies the file at apply time rather than replaying the saved preview, so its result can differ from the preview if the database changed in between. The saved preview is the record of what was reviewed (and gates apply with 409 until it exists); the saved result is what apply actually did.
-- import id scheme: ids are 128 bits from random_bytes(16), hex-encoded (32 lowercase hex characters). The id is validated against that strict pattern before any filesystem path is built, the client filename is never used in a path (uploads are always stored as upload.csv inside the id directory), and unknown or malformed ids return the same 404.
-- upload size limit: IMPORT_MAX_UPLOAD_BYTES sets the limit (default 67108864 bytes, 64 MiB), enforced by the controller from the uploaded size and again by PHP's upload_max_filesize/post_max_size in the api container, which are set to the same 64M. A 200,000-row export is roughly 27MB, so 64 MiB leaves headroom without letting a single request consume unbounded disk.
-- paging by file scan: GET preview/result scan the stage JSONL file once, counting total_matching (and totals, when the totals file is absent) while collecting only the requested page in memory. Totals for the response come from the totals file written at run time. The scan is linear, which is acceptable at the stated 200,000-row scale and keeps memory flat.
-- cleanup of old imports: nothing deletes them automatically. Each import is one small directory under the storage volume, and deleting that volume or individual old id directories is an operator decision; there is deliberately no DELETE endpoint in this API.
-- rejects.csv source: the download uses the apply result outcomes when they exist and otherwise the preview outcomes, since both contain the same skip/conflict classification for the rows that need fixing. Rows are merged with the stored upload by line number and written with fputcsv so commas, quotes and embedded newlines are escaped correctly.
-- web UI server-side paging: the browser only ever holds one page of outcome rows (100 by default, as the API paginates). Filters are sent to the API as query params on every fetch and changing a filter resets to page 1, so a 200,000-row preview renders one page at a time and never loads the whole result set.
-- web UI state machine: the flow is an explicit React state machine in useImportFlow (idle, uploading, previewing, previewed, applying, applied, error) with a synchronous busy guard, so a double click cannot double-submit and apply is unreachable before preview. A 409 from apply returns the flow to previewed with the error shown, keeping the user where they can retry.
-- web UI proxy instead of CORS: the client only calls relative /api URLs. In development the Vite server proxies /api to VITE_API_PROXY_TARGET (default http://localhost:8080; the compose web service sets http://api:8080), so there is no CORS configuration and no hard-coded host in the client.
-- rejects.csv download in the UI is a plain anchor link to the API URL (with a download attribute), never fetched into browser memory; it is only shown when skip + conflict is greater than zero in the apply totals.
-- no state, router or UI component libraries in the web UI: React state and hooks plus fetch are enough for this single-page flow, per the frontend plan. Adding a library would need its own justification.
-- Tailwind CSS v4 via the official @tailwindcss/vite plugin: the CSS entry is a single @import "tailwindcss" and utility classes are used directly, with no tailwind.config file (v4 is CSS-first). The test DOM environment is happy-dom rather than jsdom because Vitest 5 with jsdom 31 cannot read jsdom Blob bytes when MSW intercepts a multipart upload fetch (probed: "Vitest cannot read the bytes of a jsdom Blob"); happy-dom handles the FormData/File path correctly.
+Ambiguities in the brief, and how each was resolved, come first.
+Implementation decisions made during the build follow in their own
+section - they are design choices, not brief ambiguities, and are
+recorded because the brief also asks for sound design decisions
+to be written down.
+
+## Ambiguities in the brief
+
+- **Invalid role/status reason codes.** The brief enumerates the
+  allowed roles and statuses and lists only eight reason codes,
+  with no code for a value outside those sets. Resolved by
+  rejecting such rows as `skip/missing_field` instead of inventing
+  `invalid_role`/`invalid_status` codes that would break the
+  stated JSON reason contract.
+- **Order of the validation checks.** The brief says validation
+  runs first, but a row can fail several checks at once and no
+  order between them is stated. Resolved order: `missing_field`
+  (empty required field, including unknown role/status above),
+  then `invalid_email`, then `bad_date`, then `ends_before_start`.
+  A row failing validation takes no part in any later check.
+- **Duplicate and stale rows within one file.** The brief defines
+  `duplicate_in_file` and in-file `stale_source`, but not what
+  later rows compare against. Resolved: the first valid row for
+  an email+course+role wins; later rows compare against that first
+  row (not skipped duplicates) and are `duplicate_in_file`, or
+  `stale_source` when older than the first row. `stale_source` is
+  also used when an incoming row is older than the stored database
+  row, per the never-overwrite-with-older rule.
+- **Duplicate versus role-conflict overlap.** The brief does not
+  say which wins when the same email+course has both a repeated
+  role and another role. Resolved in favour of
+  `role_conflict_in_file` for every valid row in such a group,
+  including repeated same-role rows, because the brief says every
+  such row is a conflict. `duplicate_in_file` therefore only
+  applies where the email+course uses a single role in the file.
+- **Database rows missing from the file.** "The database must
+  match the file" could be read as deleting stored enrolments not
+  listed in the file. Chosen: never delete. The brief defines no
+  delete action and a partial export deleting everything else
+  would be destructive, so imports only create or update rows
+  present in the file and leave other stored rows untouched.
+- **`update` and `unchanged` semantics.** The brief defines the
+  dry-run actions against an empty database, but not when a stored
+  row counts as unchanged. Resolved: with a stored row present, an
+  older incoming `source_updated_at` is `skip/stale_source`;
+  otherwise the row is `unchanged` when first/last name, status,
+  `starts_at` and `ends_at` (compared as instants, so equal
+  instants in different formats count as equal) all match, and
+  `update` otherwise - including when `source_updated_at` is
+  equal but the data changed.
+- **Name and email normalisation.** The brief says to normalise
+  display names and store emails normalised, without defining
+  either algorithm. Resolved: emails are trimmed and lowercased
+  (an email that then fails validation becomes null and reports
+  `invalid_email`); names are Unicode NFC-normalised, whitespace
+  collapsed and trimmed, lowercased, then each letter that does
+  not follow another letter is capitalised (word starts, and
+  letters after `-`, `'` and `’`), except small particles
+  (van, der, de, la, ...) which stay lowercase unless first.
+  Consequence: `mcdonald` becomes `Mcdonald` - no special-casing
+  of Mc/Mac names.
+- **Timestamp shapes and DST edges.** The brief promises local
+  ISO-8601 with no offset, but real files also carry offsets, `Z`,
+  date-only values, non-ISO strings and impossible dates, and a
+  lenient parser silently rolls `2024-02-30` over to March 1 so
+  such rows never report `bad_date`. Resolved with strict
+  `createFromFormat` parsing (any warning or error rejects):
+  accepted shapes are a local ISO datetime, the same with an
+  offset or `Z` (converted from that offset to UTC), and a
+  date-only value read as midnight in Pacific/Auckland. A local
+  time inside the spring-forward DST gap does not exist and is
+  rejected as `bad_date` rather than silently shifted; a time in
+  the autumn-back overlap exists twice and PHP resolves it to
+  the second (standard time) occurrence. A few rows in
+  `sample/small.csv` changed from create to `skip/bad_date` as a
+  result.
+- **Ragged and blank CSV rows.** The brief says files are messy
+  and invalid records must be reported per row, but does not cover
+  rows with too few or too many columns, duplicated header names,
+  or blank lines. Resolved: short rows are padded with nulls (so
+  validation reports the padded fields as `missing_field` for
+  that row), extra columns are sliced away like extra named
+  columns, blank lines are skipped but still consume a data line
+  number, and duplicate header names after normalisation are a
+  file-level error because the columns could not be told apart.
+- **Text output shape and file-level errors.** The brief specifies
+  only the JSON shape. Resolved: text mode prints one
+  `Line N: action (reason)` line per row plus a final `Summary:`
+  counts line. File-level errors (missing/unreadable/empty file,
+  missing columns) print nothing to STDOUT - printing empty rows
+  or a zero summary would be misleading - go to STDERR, and exit
+  1 (usage errors exit 2); row-level problems remain normal rows
+  in the output.
+- **Concurrent imports.** The brief requires that two imports at
+  the same time "must not corrupt data" but does not say how.
+  Resolved: the second apply is refused (PostgreSQL advisory
+  try-lock; CLI error, HTTP 409) rather than queued, and preview
+  takes no write lock. The transaction in `apply` is the second
+  line of defence.
+
+## Implementation decisions
+
+- **In-file index.** One flat map keyed by email and course_code
+  holds an int role bitmask in pass 1 and a `"mask|timestamp"`
+  string once a group is seen in pass 2, keeping memory flat on
+  200,000-row files. The key separator is a NUL byte, which
+  cannot appear in a validated email or a CSV course code,
+  unlike the original printable separator. Measured peak on
+  200,000-row files under `memory_limit=128M` was about 65MB RSS
+  with lookups/writes batched 500 at a time, so the keys were not
+  shrunk to hashes.
+- **Failure midway during apply.** Outcomes stream before the
+  final commit, so a failure part-way may already have printed
+  some outcome rows. The transaction rolls back (nothing is
+  written) and the failure is reported as an error with a
+  non-zero exit/status; on the CLI the message also states that
+  nothing was written.
+- **HTTP storage and ids.** Each import is a directory
+  `IMPORT_STORAGE_DIR/{id}/` holding `upload.csv`, `preview.jsonl`,
+  `result.jsonl` and per-stage totals JSON - one outcome per line
+  written as the core streams, via a temp file renamed on success
+  so a failed run leaves no partial stage. Ids are 128 bits from
+  `random_bytes(16)`, hex-encoded, validated against a strict
+  pattern before any path is built; the client filename is never
+  used in a path, and unknown or malformed ids return the same
+  404. The upload limit is `IMPORT_MAX_UPLOAD_BYTES` (default
+  64 MiB, also enforced by the api container's PHP ini), and
+  nothing deletes old imports automatically - there is
+  deliberately no DELETE endpoint; removing old id directories or
+  the storage volume is an operator decision.
+- **Preview/apply drift.** Apply re-classifies the file at apply
+  time instead of replaying the saved preview, so its result can
+  differ if the database changed in between. The saved preview is
+  the record of what was reviewed (and gates apply with 409 until
+  it exists); the saved result is what apply actually did.
+- **Paging by file scan.** GET preview/result scan the stage
+  JSONL file once, counting `total_matching` while collecting
+  only the requested page (totals come from the totals file
+  written at run time, falling back to counting during the scan).
+  The web UI mirrors this: server-side paging only, filters sent
+  as query params, changing a filter resets to page 1.
+- **`rejects.csv`.** The download uses the apply result outcomes
+  when they exist, otherwise the preview outcomes; rows are
+  merged with the stored upload by line number and written with
+  `fputcsv` so commas, quotes and embedded newlines escape
+  correctly. In the UI it is a plain anchor link with a `download`
+  attribute - never fetched into browser memory - shown only
+  when skip + conflict is greater than zero.
+- **Web UI structure.** The flow is an explicit state machine in
+  `useImportFlow` (idle, uploading, previewing, previewed,
+  applying, applied, error) with a synchronous busy guard, so a
+  double click cannot double-submit and apply is unreachable
+  before preview; a 409 from apply returns to previewed with the
+  error shown. The client calls relative `/api` URLs only - the
+  Vite dev server proxies them to `VITE_API_PROXY_TARGET`
+  (default `http://localhost:8080`) instead of any CORS setup.
+  No state, router or UI component libraries: React state, hooks
+  and `fetch` are enough for this single-page flow.
+- **Tooling choices.** Tailwind CSS v4 via the official
+  `@tailwindcss/vite` plugin (CSS-first, single
+  `@import "tailwindcss"` entry, no config file). Tests run in
+  happy-dom rather than jsdom because Vitest 5 with jsdom 31
+  cannot read jsdom Blob bytes when MSW intercepts a multipart
+  upload fetch (probed error: "Vitest cannot read the bytes of a
+  jsdom Blob"); happy-dom handles the FormData/File path.
