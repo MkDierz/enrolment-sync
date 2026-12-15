@@ -6,24 +6,13 @@ namespace Dierz\EnrolmentSync;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Dierz\EnrolmentSync\Core\Columns;
 use Normalizer;
 use PDO;
 
 final class Import
 {
     private string $sourceTimezone = "Pacific/Auckland";
-    private const array ROLES = ['student' => 0, 'teacher' => 1, 'assistant' => 2];
-    private const array REQUIRED_COLUMNS = [
-        'email',
-        'first_name',
-        'last_name',
-        'course_code',
-        'role',
-        'starts_at',
-        'ends_at',
-        'status',
-        'source_updated_at',
-    ];
     private PDO $pdo;
 
     // Streaming output state for the current run() - see beginOutput().
@@ -71,7 +60,7 @@ final class Import
             if ($this->validateRow($csvRow['rawRow'], $normalized) === null) {
                 $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
                 $personCourseInfo[$personCourse] = ($personCourseInfo[$personCourse] ?? 0)
-                    | (1 << self::ROLES[$normalized['role']]);
+                    | (1 << Columns::ROLES[$normalized['role']]);
             }
         }
 
@@ -230,7 +219,7 @@ final class Import
 
         $headers = $this->normalizeHeaders($headers);
 
-        $missingColumns = array_values(array_diff(self::REQUIRED_COLUMNS, $headers));
+        $missingColumns = array_values(array_diff(Columns::REQUIRED_COLUMNS, $headers));
 
         if ($missingColumns !== []) {
             fclose($handle);
@@ -416,7 +405,7 @@ final class Import
      */
     private function validateRow(array $rawRow, array $normalized): ?string
     {
-        foreach (self::REQUIRED_COLUMNS as $field) {
+        foreach (Columns::REQUIRED_COLUMNS as $field) {
             if (trim((string) ($rawRow[$field] ?? '')) === '') {
                 return 'missing_field';
             }
@@ -428,7 +417,7 @@ final class Import
 
         // The brief's reason list has no code for an unknown role/status,
         // so both map to missing_field (see DECISIONS.md).
-        if (!array_key_exists($normalized['role'], self::ROLES)) {
+        if (!array_key_exists($normalized['role'], Columns::ROLES)) {
             return 'missing_field';
         }
 
