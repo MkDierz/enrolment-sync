@@ -4,18 +4,10 @@ declare(strict_types=1);
 
 namespace Dierz\EnrolmentSync\Cli;
 
+use Dierz\EnrolmentSync\Bootstrap\ServiceFactory;
 use Dierz\EnrolmentSync\Cli\Output\JsonFormatter;
 use Dierz\EnrolmentSync\Cli\Output\TextFormatter;
 use Dierz\EnrolmentSync\Core\Csv\CsvException;
-use Dierz\EnrolmentSync\Core\Csv\CsvReader;
-use Dierz\EnrolmentSync\Core\ImportService;
-use Dierz\EnrolmentSync\Core\Persistence\EnrolmentApplier;
-use Dierz\EnrolmentSync\Core\Persistence\EnrolmentRepository;
-use Dierz\EnrolmentSync\Core\Persistence\ImportLock;
-use Dierz\EnrolmentSync\Core\Plan\RowClassifier;
-use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
-use Dierz\EnrolmentSync\Core\Row\RowValidator;
-use Dierz\EnrolmentSync\Database;
 use Dierz\EnrolmentSync\GenerateSchema;
 
 use InvalidArgumentException;
@@ -144,18 +136,7 @@ final class Application
         $dryRun = $args->flag("dry-run");
 
         try {
-            $pdo = (new Database())->connect();
-            $repository = new EnrolmentRepository($pdo);
-            $service = new ImportService(
-                new CsvReader(),
-                new RowNormalizer(),
-                new RowValidator(),
-                new RowClassifier(),
-                $repository,
-                new EnrolmentApplier($repository),
-                $pdo,
-                new ImportLock($pdo),
-            );
+            $service = (new ServiceFactory())->importService();
 
             $formatter = $format === 'json'
                 ? new JsonFormatter(STDOUT)
