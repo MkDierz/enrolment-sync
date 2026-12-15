@@ -29,8 +29,10 @@
   plus delegation); CLI parsing/dispatch lives in `src/Cli/` (`Parser`,
   `ParsedArgs`, `Application`). Add a command by adding one entry to
   `Application::$commands` (usage, option spec, required, handler).
-  `import`/`create-schema` handlers are stubs that exit `1` with
-  "Not yet implemented" - no CSV parsing, DB, or schema yet.
+  `create-schema` connects via PDO (`DB_HOST`/`DB_PORT`/`DB_USER`/
+  `DB_PASSWORD`/`DB_NAME`, see `src/GenerateSchema.php` and
+  `src/schema.sql`) and creates the `enrolments` table if missing. `import` is still a placeholder - no CSV
+  parsing or apply logic yet.
 - `src/test.php` is an empty placeholder; `web/` is empty.
   `docker-compose.yml` services `api`/`web` are placeholders (`php -v` /
   `node -v`). No test/lint runner is configured yet - do not invent commands.

@@ -8,6 +8,8 @@ use Dierz\EnrolmentSync\Import;
 use Dierz\EnrolmentSync\GenerateSchema;
 
 use InvalidArgumentException;
+use PDOException;
+use RuntimeException;
 
 /**
  * CLI entrypoint logic: command dispatch, usage and error exit codes.
@@ -141,9 +143,16 @@ final class Application
 
     private function runCreateSchema(ParsedArgs $args): int
     {
-        $generate_schema = new GenerateSchema();
-        $generate_schema->run();
+        try {
+            (new GenerateSchema())->run();
+        } catch (PDOException | RuntimeException $e) {
+            fwrite(STDERR, "Error: {$e->getMessage()}\n");
 
-        return 1;
+            return 1;
+        }
+
+        fwrite(STDOUT, "Schema created.\n");
+
+        return 0;
     }
 }
