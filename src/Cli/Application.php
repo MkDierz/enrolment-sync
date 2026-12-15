@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Dierz\EnrolmentSync\Cli;
 
+use Dierz\EnrolmentSync\Import;
+use Dierz\EnrolmentSync\GenerateSchema;
+
 use InvalidArgumentException;
 
 /**
@@ -42,13 +45,13 @@ final class Application
                     ],
                 ],
                 'required' => ['file'],
-                'handler' => fn (ParsedArgs $args): int => $this->runImport($args),
+                'handler' => fn(ParsedArgs $args): int => $this->runImport($args),
             ],
             'create-schema' => [
                 'usage' => 'php bin/sync create-schema',
                 'options' => [],
                 'required' => [],
-                'handler' => fn (ParsedArgs $args): int => $this->runCreateSchema($args),
+                'handler' => fn(ParsedArgs $args): int => $this->runCreateSchema($args),
             ],
         ];
     }
@@ -123,19 +126,23 @@ final class Application
 
     private function runImport(ParsedArgs $args): int
     {
-        // TODO: import pipeline (parse -> validate -> diff preview -> apply).
-        // Not yet implemented (later step). Parsed input is available via
-        // $args->get('file'), $args->flag('dry-run'), $args->get('format').
-        // Errors go to STDERR so that --format=json keeps STDOUT as pure JSON.
-        fwrite(STDERR, "Not yet implemented: import\n");
+        $file = $args->get("file");
+        $format = $args->get("format");
+        $dry_run = $args->get("dry-run");
+
+        var_dump($file, $format, $dry_run);
+
+        $import = new Import();
+
+        $import->run($file, $format, $dry_run == 1);
 
         return 1;
     }
 
     private function runCreateSchema(ParsedArgs $args): int
     {
-        // TODO: create the database schema. Not yet implemented (next step).
-        fwrite(STDERR, "Not yet implemented: create-schema\n");
+        $generate_schema = new GenerateSchema();
+        $generate_schema->run();
 
         return 1;
     }
