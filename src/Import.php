@@ -12,8 +12,8 @@ use PDO;
 final class Import
 {
     private string $sourceTimezone = "Pacific/Auckland";
-    private $pdo;
-
+    private const array ROLES = ['student' => 0, 'teacher' => 1, 'assistant' => 2];
+    private PDO $pdo;
     public function __construct()
     {
         $this->pdo = (new Database())->connect();
@@ -30,6 +30,45 @@ final class Import
         $result = [
             "rows" => []
         ];
+
+        $rolesPerCourse = [];
+
+        if (($handle = fopen($filename, 'r')) !== false) {
+            $headers = fgetcsv($handle);
+
+            if ($headers === false) {
+                fclose($handle);
+                // echo json_encode($result);
+                file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+                return;
+            }
+
+            $headerCount = count($headers);
+            $lineNumber = 0;
+
+
+            while (($row = fgetcsv($handle)) !== false) {
+                $lineNumber++;
+
+                if ($row === [null] || $row === []) {
+                    continue;
+                }
+
+                // normalized extra columns
+                $paddedRow = array_pad(array_slice($row, 0, $headerCount), $headerCount, null);
+
+                $rawRow = array_combine($headers, $paddedRow);
+                $normalized = $this->normalizeRow($rawRow);
+                $invalidReason = $this->validateRow($rawRow, $normalized);
+
+                if ($invalidReason == null) {
+                    $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
+                    $rolesPerCourse[$personCourse][$normalized['role']] = true;
+                }
+            }
+        }
+
+
 
         if (($handle = fopen($filename, 'r')) !== false) {
             $headers = fgetcsv($handle);
@@ -67,6 +106,18 @@ final class Import
                     ];
                     continue;
                 }
+
+                $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
+
+                if (count($rolesPerCourse[$personCourse]) > 1) {
+                    $result['rows'][] = [
+                        'line' => $lineNumber,
+                        'action' => 'conflict',
+                        'reason' => 'role_conflict_in_file'
+                    ];
+                    continue;
+                }
+
 
                 $saved = $this->processSaveRow($normalized);
 
@@ -137,8 +188,8 @@ final class Import
         }
 
         // 1. Clean up: fix Unicode form, collapse whitespace, trim
-        if (class_exists(\Normalizer::class)) {
-            $name = \Normalizer::normalize($name, \Normalizer::FORM_C) ?: $name;
+        if (class_exists(Normalizer::class)) {
+            $name = Normalizer::normalize($name, Normalizer::FORM_C) ?: $name;
         }
         $name = trim(preg_replace('/\s+/u', ' ', $name) ?? '');
         if ($name === '') {
@@ -190,8 +241,8 @@ final class Import
     /**
      * Check one row before saving. Returns the skip reason code if the
      * row is invalid, or null if it is valid and may be saved.
-     * Checks run in this order: missing_field, invalid_email, bad_date,
-     * ends_before_start.
+     * Checks run in this order: missing_field, invalid_email,
+     * invalid_role, invalid_status, bad_date, ends_before_start.
      */
     private function validateRow(array $rawRow, array $normalized): ?string
     {
@@ -215,6 +266,14 @@ final class Import
 
         if ($normalized['email'] === null) {
             return 'invalid_email';
+        }
+
+        if (!in_array($normalized['role'], ['student', 'teacher', 'assistant'], true)) {
+            return 'invalid_role';
+        }
+
+        if (!in_array($normalized['status'], ['active', 'suspended'], true)) {
+            return 'invalid_status';
         }
 
         foreach (['starts_at', 'ends_at', 'source_updated_at'] as $field) {
@@ -276,17 +335,22 @@ final class Import
                  VALUES (:email, :first_name, :last_name, :course_code, :role, :starts_at, :ends_at, :status, :source_updated_at)'
             );
 
-            $insert->execute([
-                ':email' => $email,
-                ':first_name' => $firstName,
-                ':last_name' => $lastName,
-                ':course_code' => $courseCode,
-                ':role' => $role,
-                ':starts_at' => $startsAt,
-                ':ends_at' => $endsAt,
-                ':status' => $status,
-                ':source_updated_at' => $sourceUpdatedAt,
-            ]);
+            try {
+                $insert->execute([
+                    ':email' => $email,
+                    ':first_name' => $firstName,
+                    ':last_name' => $lastName,
+                    ':course_code' => $courseCode,
+                    ':role' => $role,
+                    ':starts_at' => $startsAt,
+                    ':ends_at' => $endsAt,
+                    ':status' => $status,
+                    ':source_updated_at' => $sourceUpdatedAt,
+                ]);
+            } catch (\Throwable $th) {
+                var_dump([$enrolment, $email, $courseCode, $role]);
+                throw $th;
+            }
 
             return [
                 'action' => 'create',
