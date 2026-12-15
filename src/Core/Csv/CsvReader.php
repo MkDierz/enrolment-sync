@@ -35,7 +35,9 @@ final class CsvReader
             throw new CsvException("Could not open file: {$filename}");
         }
 
-        $headers = fgetcsv($handle);
+        // The escape argument is passed explicitly (the current
+        // default) because relying on the default is deprecated.
+        $headers = fgetcsv($handle, null, ',', '"', '\\');
 
         if ($headers === false) {
             fclose($handle);
@@ -80,7 +82,7 @@ final class CsvReader
             $headerCount = count($headers);
             $lineNumber = 0;
 
-            while (($row = fgetcsv($handle)) !== false) {
+            while (($row = fgetcsv($handle, null, ',', '"', '\\')) !== false) {
                 $lineNumber++;
 
                 if ($row === [null] || $row === []) {
