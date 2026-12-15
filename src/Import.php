@@ -8,12 +8,14 @@ use DateTimeImmutable;
 use Dierz\EnrolmentSync\Core\Action;
 use Dierz\EnrolmentSync\Core\Columns;
 use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
+use Dierz\EnrolmentSync\Core\Row\RowValidator;
 use Dierz\EnrolmentSync\Core\Reason;
 use PDO;
 
 final class Import
 {
     private RowNormalizer $normalizer;
+    private RowValidator $validator;
     private PDO $pdo;
 
     // Streaming output state for the current run() - see beginOutput().
@@ -29,6 +31,7 @@ final class Import
     {
         $this->pdo = (new Database())->connect();
         $this->normalizer = new RowNormalizer();
+        $this->validator = new RowValidator();
     }
 
     public function run(string $filename, string $format, bool $dryRun): void
@@ -59,7 +62,7 @@ final class Import
         foreach ($this->iterateRows($handle, $headers) as $csvRow) {
             $normalized = $csvRow['normalized'];
 
-            if ($this->validateRow($csvRow['rawRow'], $normalized) === null) {
+            if ($this->validator->validate($csvRow['rawRow'], $normalized) === null) {
                 $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
                 $personCourseInfo[$personCourse] = ($personCourseInfo[$personCourse] ?? 0)
                     | (1 << Columns::ROLES[$normalized['role']]);
@@ -83,7 +86,7 @@ final class Import
         foreach ($this->iterateRows($handle, $headers) as $csvRow) {
             $normalized = $csvRow['normalized'];
 
-            $invalidReason = $this->validateRow($csvRow['rawRow'], $normalized);
+            $invalidReason = $this->validator->validate($csvRow['rawRow'], $normalized);
 
             if ($invalidReason !== null) {
                 $this->emitRow($csvRow['line'], Action::Skip, $invalidReason);
@@ -295,50 +298,8 @@ final class Import
     }
 
     /**
-     * Check one row before saving. Returns the skip reason code if the
-     * row is invalid, or null if it is valid and may be saved.
-     * Checks run in this order: missing_field, invalid_email,
-     * invalid role/status (mapped to missing_field - see DECISIONS.md),
-     * bad_date, ends_before_start.
-     */
-    private function validateRow(array $rawRow, array $normalized): ?Reason
-    {
-        foreach (Columns::REQUIRED_COLUMNS as $field) {
-            if (trim((string) ($rawRow[$field] ?? '')) === '') {
-                return Reason::MissingField;
-            }
-        }
-
-        if ($normalized['email'] === null) {
-            return Reason::InvalidEmail;
-        }
-
-        // The brief's reason list has no code for an unknown role/status,
-        // so both map to missing_field (see DECISIONS.md).
-        if (!array_key_exists($normalized['role'], Columns::ROLES)) {
-            return Reason::MissingField;
-        }
-
-        if (!in_array($normalized['status'], ['active', 'suspended'], true)) {
-            return Reason::MissingField;
-        }
-
-        foreach (['starts_at', 'ends_at', 'source_updated_at'] as $field) {
-            if ($normalized[$field] === '') {
-                return Reason::BadDate;
-            }
-        }
-
-        if (new DateTimeImmutable($normalized['ends_at']) < new DateTimeImmutable($normalized['starts_at'])) {
-            return Reason::EndsBeforeStart;
-        }
-
-        return null;
-    }
-
-    /**
      * Save one normalized row. Assumes $data is valid - run() rejects
-     * invalid rows via validateRow() before calling this.
+     * invalid rows via the validator before calling this.
      *
      * - No stored row for email+course+role: INSERT, returns create/ok.
      * - Stored row exists but incoming source_updated_at is older:
