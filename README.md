@@ -56,6 +56,8 @@ hard-coded (defaults in parentheses):
 | `DB_USER` | `sync` |
 | `DB_PASSWORD` | `sync` |
 | `DB_NAME` | `sync` |
+| `IMPORT_STORAGE_DIR` | `storage/imports` (HTTP API only) |
+| `IMPORT_MAX_UPLOAD_BYTES` | `67108864` (64 MiB, HTTP API only) |
 
 ## CLI
 
@@ -81,6 +83,40 @@ file-level error (reported on STDERR, nothing on STDOUT).
 Importing the same file twice changes nothing the second time
 (rows report `unchanged`), and a second import running at the same
 time is refused while the first holds the import lock.
+
+## HTTP API
+
+`docker compose up` starts the API service (PHP 8.4 built-in server
+on port 8080, `memory_limit=128M`, docroot `public/`) next to the
+database. It is a thin Slim 4 adapter over the same
+`ImportService` the CLI uses. Uploads and outcomes live under
+`IMPORT_STORAGE_DIR` (a Docker volume in compose); see
+`DECISIONS.md` for storage, id and paging decisions.
+
+```bash
+curl http://localhost:8080/api/health
+
+# Upload (201: {id, filename, size})
+ID=$(curl -s -F file=@enrolments.csv http://localhost:8080/api/imports | jq -r .id)
+
+# Preview: classify and save outcomes (never writes the table)
+curl -X POST http://localhost:8080/api/imports/$ID/preview
+
+# Paged/filtered outcomes: action, reason, page, per_page (default 100, max 500)
+curl "http://localhost:8080/api/imports/$ID/preview?action=skip&page=1&per_page=50"
+
+# Apply (409 until a preview exists for this import)
+curl -X POST http://localhost:8080/api/imports/$ID/apply
+curl http://localhost:8080/api/imports/$ID/result
+
+# Rows needing fixing: original columns plus line, action, reason
+curl -o rejects.csv http://localhost:8080/api/imports/$ID/rejects.csv
+```
+
+Errors always return `{"error":{"code":"...","message":"..."}}`:
+400 invalid upload/query, 404 unknown import, 409 no preview yet
+or another import running, 413 upload too large, 422 malformed
+CSV structure, 500 anything else (generic message).
 
 ## Tests
 
