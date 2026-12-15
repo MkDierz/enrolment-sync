@@ -90,11 +90,15 @@ final class ImportService
         }
     }
 
+    /** Rows per batched stored-row lookup in plan(). */
+    private const int LOOKUP_CHUNK = 500;
+
     /**
-     * Two passes over the file, streaming one planned row at a time.
-     * Pass 1 registers valid rows in the FileIndex; pass 2 applies
-     * the decision order: validation, in-file checks, then the
-     * stored-row comparison.
+     * Two passes over the file. Pass 1 registers valid rows in the
+     * FileIndex. Pass 2 reads in chunks: validation and in-file
+     * checks run per row, then one batched lookup serves the chunk
+     * and its rows are yielded in file order. Never builds a list
+     * of all rows.
      *
      * @return iterable<PlannedRow>
      */
@@ -114,6 +118,9 @@ final class ImportService
             }
         }
 
+        /** @var list<array{line: int, classification: ?Classification, normalized: ?array}> $chunk */
+        $chunk = [];
+
         foreach ($this->csvReader->rows($filename) as $row) {
             $normalized = $this->normalizer->normalize($row['rawRow']);
             $line = $row['line'];
@@ -121,28 +128,81 @@ final class ImportService
             $invalidReason = $this->validator->validate($row['rawRow'], $normalized);
 
             if ($invalidReason !== null) {
-                yield new PlannedRow($line, new Classification(Action::Skip, $invalidReason));
-                continue;
+                $chunk[] = [
+                    'line' => $line,
+                    'classification' => new Classification(Action::Skip, $invalidReason),
+                    'normalized' => null,
+                ];
+            } else {
+                $inFile = $fileIndex->check(
+                    $normalized['email'],
+                    $normalized['course_code'],
+                    $normalized['source_updated_at'],
+                );
+
+                if ($inFile !== null) {
+                    $chunk[] = [
+                        'line' => $line,
+                        'classification' => $inFile,
+                        'normalized' => null,
+                    ];
+                } else {
+                    $chunk[] = [
+                        'line' => $line,
+                        'classification' => null,
+                        'normalized' => $normalized,
+                    ];
+                }
             }
 
-            $inFile = $fileIndex->check(
-                $normalized['email'],
-                $normalized['course_code'],
-                $normalized['source_updated_at'],
-            );
-
-            if ($inFile !== null) {
-                yield new PlannedRow($line, $inFile);
-                continue;
+            if (count($chunk) >= self::LOOKUP_CHUNK) {
+                yield from $this->classifyChunk($chunk);
+                $chunk = [];
             }
+        }
 
-            $stored = $this->repository->find(
-                $normalized['email'],
-                $normalized['course_code'],
-                $normalized['role'],
-            );
+        yield from $this->classifyChunk($chunk);
+    }
 
-            yield new PlannedRow($line, $this->classifier->classify($normalized, $stored));
+    /**
+     * Resolve one chunk: one batched lookup for its pending rows,
+     * then classifications in chunk (file) order.
+     *
+     * @param list<array{line: int, classification: ?Classification, normalized: ?array}> $chunk
+     * @return iterable<PlannedRow>
+     */
+    private function classifyChunk(array $chunk): iterable
+    {
+        $keys = [];
+
+        foreach ($chunk as $item) {
+            if ($item['normalized'] !== null) {
+                $keys[] = [
+                    'email' => $item['normalized']['email'],
+                    'course_code' => $item['normalized']['course_code'],
+                    'role' => $item['normalized']['role'],
+                ];
+            }
+        }
+
+        $storedByKey = $this->repository->findMany($keys);
+
+        foreach ($chunk as $item) {
+            if ($item['classification'] !== null) {
+                yield new PlannedRow($item['line'], $item['classification']);
+            } else {
+                $normalized = $item['normalized'];
+                $stored = $storedByKey[EnrolmentRepository::storedKey(
+                    $normalized['email'],
+                    $normalized['course_code'],
+                    $normalized['role'],
+                )] ?? null;
+
+                yield new PlannedRow(
+                    $item['line'],
+                    $this->classifier->classify($normalized, $stored),
+                );
+            }
         }
     }
 }

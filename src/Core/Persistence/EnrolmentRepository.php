@@ -43,6 +43,51 @@ final class EnrolmentRepository
         return $row === false ? null : $row;
     }
 
+    /**
+     * Batch version of find(). Keys are email+course+role triples;
+     * the result is keyed by storedKey() for the rows that exist.
+     *
+     * @param list<array{email: string, course_code: string, role: string}> $keys
+     * @return array<string, array<string, mixed>>
+     */
+    public function findMany(array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+
+        $tuples = [];
+        $params = [];
+
+        foreach ($keys as $key) {
+            $tuples[] = '(?,?,?)';
+            $params[] = $key['email'];
+            $params[] = $key['course_code'];
+            $params[] = $key['role'];
+        }
+
+        $stmt = $this->pdo->prepare(
+            'SELECT email, course_code, "role", first_name, last_name, starts_at, ends_at, status, source_updated_at
+             FROM enrolments
+             WHERE (email, course_code, "role") IN (' . implode(',', $tuples) . ')',
+        );
+        $stmt->execute($params);
+
+        $found = [];
+
+        while (($row = $stmt->fetch(PDO::FETCH_ASSOC)) !== false) {
+            $found[self::storedKey($row['email'], $row['course_code'], $row['role'])] = $row;
+        }
+
+        return $found;
+    }
+
+    /** Map key joining an enrolment identity (NUL cannot appear in the parts). */
+    public static function storedKey(string $email, string $courseCode, string $role): string
+    {
+        return $email . "\0" . $courseCode . "\0" . $role;
+    }
+
     /** @param array<string, mixed> $row a normalized enrolment row */
     public function insert(array $row): void
     {
