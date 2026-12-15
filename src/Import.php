@@ -25,6 +25,16 @@ final class Import
         'source_updated_at',
     ];
     private PDO $pdo;
+
+    // Streaming output state for the current run() - see beginOutput().
+    // Rows are emitted as they are classified so a whole run's results
+    // are never accumulated in memory.
+    private string $outputFormat = 'text';
+    private int $outputRowCount = 0;
+
+    /** @var array<string, int> */
+    private array $outputCounts = [];
+
     public function __construct()
     {
         $this->pdo = (new Database())->connect();
@@ -32,10 +42,6 @@ final class Import
 
     public function run(string $filename, string $format, bool $dryRun): void
     {
-        $result = [
-            "rows" => []
-        ];
-
         $fileError = $this->checkFile($filename);
 
         if ($fileError !== null) {
@@ -43,9 +49,14 @@ final class Import
             return;
         }
 
-        $rolesPerCourse = [];
-
-        // Pass 1: collect the distinct roles per email+course from valid rows.
+        // One flat map holds all per email+course state (one entry per
+        // key, not a nested array per key and not a second map), to keep
+        // memory down on 200k-row files. Pass 1 stores an int role
+        // bitmask per key. Pass 2 rewrites a single-role group's entry
+        // to a "mask|source_updated_at" string when its first row is
+        // seen; a string value therefore means "already seen in pass 2"
+        // and carries the first row's timestamp for the stale check.
+        $personCourseInfo = [];
         $opened = $this->openCsv($filename);
 
         if ($opened === null) {
@@ -59,7 +70,8 @@ final class Import
 
             if ($this->validateRow($csvRow['rawRow'], $normalized) === null) {
                 $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
-                $rolesPerCourse[$personCourse][self::ROLES[$normalized['role']]] = true;
+                $personCourseInfo[$personCourse] = ($personCourseInfo[$personCourse] ?? 0)
+                    | (1 << self::ROLES[$normalized['role']]);
             }
         }
 
@@ -75,9 +87,7 @@ final class Import
 
         [$handle, $headers] = $opened;
 
-        // First valid row per email+course+role => its source_updated_at.
-        // Later rows for the same key are compared against this first row.
-        $firstSeen = [];
+        $this->beginOutput($format);
 
         foreach ($this->iterateRows($handle, $headers) as $csvRow) {
             $normalized = $csvRow['normalized'];
@@ -85,25 +95,33 @@ final class Import
             $invalidReason = $this->validateRow($csvRow['rawRow'], $normalized);
 
             if ($invalidReason !== null) {
-                $this->appendRow($result, $csvRow['line'], 'skip', $invalidReason);
+                $this->emitRow($csvRow['line'], 'skip', $invalidReason);
                 continue;
             }
 
             $personCourse = $normalized['email'] . '|' . $normalized['course_code'];
 
-            if (count($rolesPerCourse[$personCourse]) > 1) {
-                $this->appendRow($result, $csvRow['line'], 'conflict', 'role_conflict_in_file');
+            $info = $personCourseInfo[$personCourse];
+
+            if (is_string($info)) {
+                [$roleMask, $firstSourceUpdatedAt] = explode('|', $info, 2);
+                $roleMask = (int) $roleMask;
+            } else {
+                $roleMask = $info;
+                $firstSourceUpdatedAt = null;
+            }
+
+            // More than one distinct role <=> more than one bit set.
+            if (($roleMask & ($roleMask - 1)) !== 0) {
+                $this->emitRow($csvRow['line'], 'conflict', 'role_conflict_in_file');
                 continue;
             }
 
-            $duplicateKey = $personCourse . '|' . $normalized['role'];
-
-            if (isset($firstSeen[$duplicateKey])) {
+            if ($firstSourceUpdatedAt !== null) {
                 $isStale = new DateTimeImmutable($normalized['source_updated_at'])
-                    < new DateTimeImmutable($firstSeen[$duplicateKey]);
+                    < new DateTimeImmutable($firstSourceUpdatedAt);
 
-                $this->appendRow(
-                    $result,
+                $this->emitRow(
                     $csvRow['line'],
                     'skip',
                     $isStale ? 'stale_source' : 'duplicate_in_file'
@@ -111,16 +129,16 @@ final class Import
                 continue;
             }
 
-            $firstSeen[$duplicateKey] = $normalized['source_updated_at'];
+            $personCourseInfo[$personCourse] = $roleMask . '|' . $normalized['source_updated_at'];
 
             $saved = $this->processSaveRow($normalized, $dryRun);
 
-            $this->appendRow($result, $csvRow['line'], $saved['action'], $saved['reason']);
+            $this->emitRow($csvRow['line'], $saved['action'], $saved['reason']);
         }
 
         fclose($handle);
 
-        $this->outputResult($result, $format);
+        $this->finishOutput();
     }
 
     /**
@@ -133,15 +151,15 @@ final class Import
         fwrite(STDERR, "Error: {$message}\n");
     }
 
-    /** Output the result rows in JSON or human-readable text format. */
-    private function outputResult(array $result, string $format): void
+    /**
+     * Start streaming results to STDOUT. Called once pass 2 has the
+     * file open, so file-level errors still print nothing.
+     */
+    private function beginOutput(string $format): void
     {
-        if ($format === 'json') {
-            echo json_encode($result);
-            return;
-        }
-
-        $counts = [
+        $this->outputFormat = $format;
+        $this->outputRowCount = 0;
+        $this->outputCounts = [
             'create' => 0,
             'update' => 0,
             'unchanged' => 0,
@@ -149,19 +167,41 @@ final class Import
             'conflict' => 0,
         ];
 
-        foreach ($result['rows'] as $row) {
-            echo "Line {$row['line']}: {$row['action']} ({$row['reason']})\n";
+        if ($format === 'json') {
+            echo '{"rows":[';
+        }
+    }
 
-            if (isset($counts[$row['action']])) {
-                $counts[$row['action']]++;
-            }
+    /** Emit one classified row immediately instead of accumulating results. */
+    private function emitRow(int $line, string $action, string $reason): void
+    {
+        if ($this->outputFormat === 'json') {
+            echo ($this->outputRowCount > 0 ? ',' : '')
+                . json_encode(['line' => $line, 'action' => $action, 'reason' => $reason]);
+        } else {
+            echo "Line {$line}: {$action} ({$reason})\n";
         }
 
-        echo 'Summary: create: ' . $counts['create']
-            . ', update: ' . $counts['update']
-            . ', unchanged: ' . $counts['unchanged']
-            . ', skip: ' . $counts['skip']
-            . ', conflict: ' . $counts['conflict'] . "\n";
+        $this->outputRowCount++;
+
+        if (isset($this->outputCounts[$action])) {
+            $this->outputCounts[$action]++;
+        }
+    }
+
+    /** Close the streamed JSON object, or print the text summary line. */
+    private function finishOutput(): void
+    {
+        if ($this->outputFormat === 'json') {
+            echo ']}';
+            return;
+        }
+
+        echo 'Summary: create: ' . $this->outputCounts['create']
+            . ', update: ' . $this->outputCounts['update']
+            . ', unchanged: ' . $this->outputCounts['unchanged']
+            . ', skip: ' . $this->outputCounts['skip']
+            . ', conflict: ' . $this->outputCounts['conflict'] . "\n";
     }
 
     /**
@@ -232,15 +272,6 @@ final class Import
                 'normalized' => $this->normalizeRow($rawRow),
             ];
         }
-    }
-
-    private function appendRow(array &$result, int $line, string $action, string $reason): void
-    {
-        $result['rows'][] = [
-            'line' => $line,
-            'action' => $action,
-            'reason' => $reason,
-        ];
     }
 
     /** Returns an error message if $filename cannot be used as input, or null if it can. */
