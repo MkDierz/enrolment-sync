@@ -23,7 +23,6 @@ final class Import
     {
         $outputPath = __DIR__ . '/../output.json';
 
-        // Debug output is rewritten on every run - remove the previous one first.
         if (is_file($outputPath)) {
             unlink($outputPath);
         }
@@ -120,8 +119,8 @@ final class Import
     {
         return [
             'email' => $this->normalizeEmail((string) ($row['email'] ?? '')),
-            'first_name' => $this->normalizeDisplayName((string) ($row['first_name'] ?? '')),
-            'last_name' => $this->normalizeDisplayName((string) ($row['last_name'] ?? '')),
+            'first_name' => $this->normalizeNamePart((string) ($row['first_name'] ?? '')),
+            'last_name' => $this->normalizeNamePart((string) ($row['last_name'] ?? '')),
             'course_code' => trim((string) ($row['course_code'] ?? '')),
             'role' => strtolower(trim((string) ($row['role'] ?? ''))),
             'status' => strtolower(trim((string) ($row['status'] ?? ''))),
@@ -131,36 +130,61 @@ final class Import
         ];
     }
 
-    private function normalizeDisplayName(string $raw): string
+    private function normalizeNamePart(?string $name): string
     {
-        $name = preg_replace('/[\s\p{Z}]+/u', ' ', $this->trimUnicode($raw)) ?? '';
+        if ($name === null) {
+            return '';
+        }
+
+        // 1. Clean up: fix Unicode form, collapse whitespace, trim
+        if (class_exists(\Normalizer::class)) {
+            $name = \Normalizer::normalize($name, \Normalizer::FORM_C) ?: $name;
+        }
+        $name = trim(preg_replace('/\s+/u', ' ', $name) ?? '');
         if ($name === '') {
             return '';
         }
 
-        if (class_exists(Normalizer::class)) {
-            $name = Normalizer::normalize($name, Normalizer::FORM_C) ?: $name;
-        }
+        // 2. Lowercase everything, then capitalize each letter that doesn't follow another letter.
+        //    This catches word starts, and letters after "-", "'" and "’".
+        $name = mb_strtolower($name, 'UTF-8');
+        $name = preg_replace_callback(
+            '/(?<!\p{L})\p{L}/u',
+            fn(array $m) => mb_strtoupper($m[0], 'UTF-8'),
+            $name
+        ) ?? $name;
+
+        // 3. Keep small particles lowercase (van, de, la...), except as the first word
+        $particles = [
+            'da',
+            'de',
+            'del',
+            'della',
+            'den',
+            'der',
+            'di',
+            'do',
+            'dos',
+            'du',
+            'het',
+            'la',
+            'le',
+            'of',
+            'ten',
+            'ter',
+            'van',
+            'von',
+            'y',
+        ];
 
         $words = explode(' ', $name);
         foreach ($words as $i => $word) {
-            if ($word === mb_strtolower($word) || $word === mb_strtoupper($word)) {
-                $words[$i] = preg_replace_callback(
-                    '/(^|[-\'’])(\p{L})/u',
-                    static fn(array $m) => $m[1] . mb_strtoupper($m[2]),
-                    mb_strtolower($word)
-                ) ?? $word;
+            if ($i > 0 && in_array(mb_strtolower($word, 'UTF-8'), $particles, true)) {
+                $words[$i] = mb_strtolower($word, 'UTF-8');
             }
         }
 
         return implode(' ', $words);
-    }
-
-
-    /** trim() that also removes non-breaking and other Unicode spaces. */
-    private function trimUnicode(string $value): string
-    {
-        return preg_replace('/^[\s\p{Z}]+|[\s\p{Z}]+$/u', '', $value) ?? '';
     }
 
     /**
@@ -172,8 +196,15 @@ final class Import
     private function validateRow(array $rawRow, array $normalized): ?string
     {
         $requiredFields = [
-            'email', 'first_name', 'last_name', 'course_code', 'role',
-            'starts_at', 'ends_at', 'status', 'source_updated_at',
+            'email',
+            'first_name',
+            'last_name',
+            'course_code',
+            'role',
+            'starts_at',
+            'ends_at',
+            'status',
+            'source_updated_at',
         ];
 
         foreach ($requiredFields as $field) {
