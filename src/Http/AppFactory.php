@@ -53,6 +53,8 @@ final class AppFactory
 
         $controller = new ImportController($service, $store, $maxUploadBytes);
         $app->post('/api/imports', [$controller, 'createImport']);
+        $app->post('/api/imports/{id}/preview', [$controller, 'createPreview']);
+        $app->get('/api/imports/{id}/preview', [$controller, 'getPreview']);
 
         $app->add(new ErrorMiddleware(new ResponseFactory()));
 
