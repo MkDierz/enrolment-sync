@@ -21,18 +21,61 @@ final class RowNormalizer
     ) {
     }
 
+    /**
+     * Parse a timestamp strictly and convert it to a UTC string.
+     * Accepted shapes (see DECISIONS.md): local ISO datetime with no
+     * offset, ISO datetime with an offset or Z, and a date-only value
+     * (midnight in the source timezone). Impossible calendar dates
+     * and nonexistent local times in the DST spring-forward gap are
+     * rejected; ambiguous autumn-back times use their first
+     * occurrence. Returns '' on any failure.
+     */
     private function toUtcString(string $isoDatetime): string
     {
+        $input = trim($isoDatetime);
+
+        if ($input === '') {
+            return '';
+        }
+
         try {
             $sourceTz = new DateTimeZone($this->sourceTimezone);
             $utcTz = new DateTimeZone('UTC');
+        } catch (\Throwable) {
+            return '';
+        }
 
-            $dt = new DateTimeImmutable($isoDatetime, $sourceTz);
+        // [parse format, zone, format for the wall-clock round-trip check]
+        // The round-trip check (third element) catches local times that
+        // do not exist (DST gap): PHP silently shifts them forward, so
+        // the formatted wall time no longer equals the input.
+        $attempts = [
+            ['!Y-m-d\TH:i:s', $sourceTz, 'Y-m-d\TH:i:s'],
+            ['!Y-m-d\TH:i:sP', $sourceTz, null],
+            ['!Y-m-d', $sourceTz, 'Y-m-d'],
+        ];
+
+        foreach ($attempts as [$format, $timezone, $roundTripFormat]) {
+            $dt = DateTimeImmutable::createFromFormat($format, $input, $timezone);
+
+            if ($dt === false) {
+                continue;
+            }
+
+            $errors = DateTimeImmutable::getLastErrors();
+
+            if ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) {
+                continue;
+            }
+
+            if ($roundTripFormat !== null && $dt->format($roundTripFormat) !== $input) {
+                continue;
+            }
 
             return $dt->setTimezone($utcTz)->format('Y-m-d\TH:i:s\Z');
-        } catch (\Throwable $th) {
-            return "";
         }
+
+        return '';
     }
 
     private function normalizeEmail(string $raw): ?string

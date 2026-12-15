@@ -106,6 +106,66 @@ final class RowNormalizerTest extends TestCase
         self::assertSame('', $normalized['starts_at']);
     }
 
+    public function testOffsetTimestampIsConvertedToUtc(): void
+    {
+        $normalized = $this->normalizer->normalize($this->row([
+            'starts_at' => '2026-03-11T09:00:00+13:00',
+        ]));
+
+        self::assertSame('2026-03-10T20:00:00Z', $normalized['starts_at']);
+    }
+
+    public function testZuluTimestampIsConvertedToUtc(): void
+    {
+        $normalized = $this->normalizer->normalize($this->row([
+            'starts_at' => '2026-03-11T09:00:00Z',
+        ]));
+
+        self::assertSame('2026-03-11T09:00:00Z', $normalized['starts_at']);
+    }
+
+    public function testDateOnlyValueIsMidnightInSourceTimezone(): void
+    {
+        // 2026-04-17 is after the DST change, so Pacific/Auckland is UTC+12.
+        $normalized = $this->normalizer->normalize($this->row([
+            'starts_at' => '2026-04-17',
+        ]));
+
+        self::assertSame('2026-04-16T12:00:00Z', $normalized['starts_at']);
+    }
+
+    public function testNonexistentDstGapTimeIsRejected(): void
+    {
+        // Pacific/Auckland springs forward 02:00 -> 03:00 on 2026-09-27,
+        // so 02:30 never occurs that day.
+        $normalized = $this->normalizer->normalize($this->row([
+            'starts_at' => '2026-09-27T02:30:00',
+        ]));
+
+        self::assertSame('', $normalized['starts_at']);
+    }
+
+    public function testAmbiguousDstOverlapTimeUsesSecondOccurrence(): void
+    {
+        // 02:30 occurs twice on 2026-04-05 (NZDT UTC+13, then NZST UTC+12).
+        // PHP resolves an ambiguous local time to the second (standard
+        // time) occurrence: 02:30 - 12h = previous day 14:30Z.
+        $normalized = $this->normalizer->normalize($this->row([
+            'starts_at' => '2026-04-05T02:30:00',
+        ]));
+
+        self::assertSame('2026-04-04T14:30:00Z', $normalized['starts_at']);
+    }
+
+    public function testNonIsoTimestampIsRejected(): void
+    {
+        $normalized = $this->normalizer->normalize($this->row([
+            'source_updated_at' => '04/01/2026 10:22',
+        ]));
+
+        self::assertSame('', $normalized['source_updated_at']);
+    }
+
     /** @param array<string, string> $overrides */
     private function row(array $overrides = []): array
     {
