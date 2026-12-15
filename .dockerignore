@@ -1,0 +1,10 @@
+.git
+vendor
+storage
+.phpunit.cache
+.phpunit.result.cache
+REFACTOR_PLAN.md
+sample/big.csv
+sample/huge.csv
+sample/small_protected.csv
+docs/internal
