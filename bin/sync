@@ -3,4 +3,12 @@
 
 declare(strict_types=1);
 
-// TODO: CLI entrypoint (create-schema / import). Not yet implemented.
+use Dierz\EnrolmentSync\Cli\Application;
+$autoload = dirname(__DIR__) . '/vendor/autoload.php';
+
+if (!is_file($autoload)) {
+    fwrite(STDERR, "Error: vendor/autoload.php not found. Run `composer install` first.\n");
+    exit(1);
+}
+
+require $autoload;
