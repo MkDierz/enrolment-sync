@@ -44,6 +44,21 @@ final class CsvReader
 
         $headers = $this->normalizeHeaders($headers);
 
+        $duplicates = [];
+
+        foreach (array_count_values($headers) as $header => $count) {
+            if ($count > 1) {
+                $duplicates[] = $header;
+            }
+        }
+
+        if ($duplicates !== []) {
+            fclose($handle);
+            throw new CsvException(
+                'Duplicate column names after normalization: ' . implode(', ', $duplicates),
+            );
+        }
+
         $missingColumns = array_values(array_diff(Columns::REQUIRED_COLUMNS, $headers));
 
         if ($missingColumns !== []) {
