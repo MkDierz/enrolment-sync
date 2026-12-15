@@ -13,6 +13,10 @@ final class Import
 {
     private string $sourceTimezone = "Pacific/Auckland";
     private const array ROLES = ['student' => 0, 'teacher' => 1, 'assistant' => 2];
+    private const array REQUIRED_COLUMNS = [
+        'email', 'first_name', 'last_name', 'course_code', 'role',
+        'starts_at', 'ends_at', 'status', 'source_updated_at',
+    ];
     private PDO $pdo;
     public function __construct()
     {
@@ -31,6 +35,14 @@ final class Import
             "rows" => []
         ];
 
+        $fileError = $this->checkFile($filename);
+
+        if ($fileError !== null) {
+            fwrite(STDERR, "Error: {$fileError}\n");
+            file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+            return;
+        }
+
         $rolesPerCourse = [];
 
         if (($handle = fopen($filename, 'r')) !== false) {
@@ -38,7 +50,19 @@ final class Import
 
             if ($headers === false) {
                 fclose($handle);
+                fwrite(STDERR, "Error: Could not read header row (empty file?): {$filename}\n");
                 // echo json_encode($result);
+                file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+                return;
+            }
+
+            $headers = $this->normalizeHeaders($headers);
+
+            $missingColumns = array_values(array_diff(self::REQUIRED_COLUMNS, $headers));
+
+            if ($missingColumns !== []) {
+                fclose($handle);
+                fwrite(STDERR, 'Error: Missing required columns: ' . implode(', ', $missingColumns) . "\n");
                 file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
                 return;
             }
@@ -66,6 +90,10 @@ final class Import
                     $rolesPerCourse[$personCourse][$normalized['role']] = true;
                 }
             }
+        } else {
+            fwrite(STDERR, "Error: Could not open file: {$filename}\n");
+            file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+            return;
         }
 
 
@@ -75,7 +103,19 @@ final class Import
 
             if ($headers === false) {
                 fclose($handle);
+                fwrite(STDERR, "Error: Could not read header row (empty file?): {$filename}\n");
                 // echo json_encode($result);
+                file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
+                return;
+            }
+
+            $headers = $this->normalizeHeaders($headers);
+
+            $missingColumns = array_values(array_diff(self::REQUIRED_COLUMNS, $headers));
+
+            if ($missingColumns !== []) {
+                fclose($handle);
+                fwrite(STDERR, 'Error: Missing required columns: ' . implode(', ', $missingColumns) . "\n");
                 file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
                 return;
             }
@@ -134,6 +174,35 @@ final class Import
         // echo json_encode($result);
         file_put_contents($outputPath, json_encode($result, JSON_PRETTY_PRINT));
     }
+    /** Returns an error message if $filename cannot be used as input, or null if it can. */
+    private function checkFile(string $filename): ?string
+    {
+        if (is_dir($filename)) {
+            return "Path is a directory, not a file: {$filename}";
+        }
+
+        if (!is_file($filename)) {
+            return "File not found: {$filename}";
+        }
+
+        if (!is_readable($filename)) {
+            return "File is not readable: {$filename}";
+        }
+
+        return null;
+    }
+
+    /** Trim, lowercase and strip a leading BOM from header names. Extra columns are kept. */
+    private function normalizeHeaders(array $headers): array
+    {
+        $headers[0] = ltrim((string) ($headers[0] ?? ''), "\xEF\xBB\xBF");
+
+        return array_map(
+            static fn ($header): string => strtolower(trim((string) $header)),
+            $headers,
+        );
+    }
+
     public function toUtcString(string $isoDatetime, string $sourceTimezone): string
     {
         try {
