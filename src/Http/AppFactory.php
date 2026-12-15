@@ -6,10 +6,12 @@ namespace Dierz\EnrolmentSync\Http;
 
 use Dierz\EnrolmentSync\Bootstrap\ServiceFactory;
 use Dierz\EnrolmentSync\Core\ImportService;
+use Dierz\EnrolmentSync\Http\Middleware\ErrorMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\App;
 use Slim\Factory\AppFactory as SlimAppFactory;
+use Slim\Psr7\Factory\ResponseFactory;
 
 /**
  * Builds the Slim application: routes and middleware. Import
@@ -37,6 +39,8 @@ final class AppFactory
 
             return $response->withHeader('Content-Type', 'application/json');
         });
+
+        $app->add(new ErrorMiddleware(new ResponseFactory()));
 
         return $app;
     }

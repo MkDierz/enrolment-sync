@@ -27,9 +27,14 @@ abstract class ApiTestCase extends TestCase
 
     protected function request(string $method, string $path): ResponseInterface
     {
+        return $this->handle($this->makeApp(), $method, $path);
+    }
+
+    protected function handle(App $app, string $method, string $path): ResponseInterface
+    {
         $request = (new ServerRequestFactory())->createServerRequest($method, $path);
 
-        return $this->makeApp()->handle($request);
+        return $app->handle($request);
     }
 
     /** @return array<string, mixed> */
