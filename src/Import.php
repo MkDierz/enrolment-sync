@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Dierz\EnrolmentSync;
 
-use DateTimeImmutable;
 use Dierz\EnrolmentSync\Core\Action;
 use Dierz\EnrolmentSync\Core\Csv\CsvReader;
 use Dierz\EnrolmentSync\Core\Persistence\EnrolmentRepository;
 use Dierz\EnrolmentSync\Core\Plan\FileIndex;
+use Dierz\EnrolmentSync\Core\Plan\RowClassifier;
 use Dierz\EnrolmentSync\Core\Row\RowNormalizer;
 use Dierz\EnrolmentSync\Core\Row\RowValidator;
 use Dierz\EnrolmentSync\Core\Reason;
@@ -20,6 +20,7 @@ final class Import
     private RowValidator $validator;
     private CsvReader $csvReader;
     private EnrolmentRepository $repository;
+    private RowClassifier $classifier;
     private PDO $pdo;
 
     // Streaming output state for the current run() - see beginOutput().
@@ -38,6 +39,7 @@ final class Import
         $this->validator = new RowValidator();
         $this->csvReader = new CsvReader();
         $this->repository = new EnrolmentRepository($this->pdo);
+        $this->classifier = new RowClassifier();
     }
 
     public function run(string $filename, string $format, bool $dryRun): void
@@ -150,84 +152,28 @@ final class Import
     }
 
     /**
-     * Save one normalized row. Assumes $data is valid - run() rejects
-     * invalid rows via the validator before calling this.
-     *
-     * - No stored row for email+course+role: INSERT, returns create/ok.
-     * - Stored row exists but incoming source_updated_at is older:
-     *   keep the stored data, returns skip/stale_source.
-     * - Stored row exists, incoming is newer or equal, but every field
-     *   is identical: no write, returns unchanged/ok.
-     * - Otherwise: UPDATE the stored row, returns update/ok.
-     *
+     * Classify one normalized row against the stored row and, unless
+     * this is a dry run, write it. Assumes $data is valid - run()
+     * rejects invalid rows via the validator before calling this.
      * In dry-run mode the same classification is returned, but no
      * INSERT or UPDATE is executed, so the database is not modified.
      */
     private function processSaveRow(array $data, bool $dryRun = false): array
     {
-        $email = $data['email'];
-        $firstName = $data['first_name'];
-        $lastName = $data['last_name'];
-        $courseCode = $data['course_code'];
-        $role = $data['role'];
-        $status = $data['status'];
-        $startsAt = $data['starts_at'];
-        $endsAt = $data['ends_at'];
-        $sourceUpdatedAt = $data['source_updated_at'];
+        $stored = $this->repository->find($data['email'], $data['course_code'], $data['role']);
+        $classification = $this->classifier->classify($data, $stored);
 
-        $enrolment = $this->repository->find($email, $courseCode, $role);
-
-        if ($enrolment === null) {
-            if ($dryRun) {
-                return [
-                    'action' => Action::Create,
-                    'reason' => Reason::Ok
-                ];
+        if (!$dryRun) {
+            if ($classification->action === Action::Create) {
+                $this->repository->insert($classification->row);
+            } elseif ($classification->action === Action::Update) {
+                $this->repository->update($classification->row);
             }
-
-            $this->repository->insert($data);
-
-            return [
-                'action' => Action::Create,
-                'reason' => Reason::Ok
-            ];
         }
-
-        $storedUpdatedAt = new DateTimeImmutable($enrolment['source_updated_at']);
-        $incomingUpdatedAt = new DateTimeImmutable($sourceUpdatedAt);
-
-        if ($incomingUpdatedAt < $storedUpdatedAt) {
-            return [
-                'action' => Action::Skip,
-                'reason' => Reason::StaleSource
-            ];
-        }
-
-        $unchanged = $enrolment['first_name'] === $firstName
-            && $enrolment['last_name'] === $lastName
-            && $enrolment['status'] === $status
-            && (new DateTimeImmutable($enrolment['starts_at']))->getTimestamp() === (new DateTimeImmutable($startsAt))->getTimestamp()
-            && (new DateTimeImmutable($enrolment['ends_at']))->getTimestamp() === (new DateTimeImmutable($endsAt))->getTimestamp();
-
-        if ($unchanged) {
-            return [
-                'action' => Action::Unchanged,
-                'reason' => Reason::Ok
-            ];
-        }
-
-        if ($dryRun) {
-            return [
-                'action' => Action::Update,
-                'reason' => Reason::Ok
-            ];
-        }
-
-        $this->repository->update($data);
 
         return [
-            'action' => Action::Update,
-            'reason' => Reason::Ok
+            'action' => $classification->action,
+            'reason' => $classification->reason,
         ];
     }
 }
