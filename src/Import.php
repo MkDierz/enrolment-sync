@@ -358,7 +358,8 @@ final class Import
      * Check one row before saving. Returns the skip reason code if the
      * row is invalid, or null if it is valid and may be saved.
      * Checks run in this order: missing_field, invalid_email,
-     * invalid_role, invalid_status, bad_date, ends_before_start.
+     * invalid role/status (mapped to missing_field - see DECISIONS.md),
+     * bad_date, ends_before_start.
      */
     private function validateRow(array $rawRow, array $normalized): ?string
     {
@@ -372,12 +373,14 @@ final class Import
             return 'invalid_email';
         }
 
+        // The brief's reason list has no code for an unknown role/status,
+        // so both map to missing_field (see DECISIONS.md).
         if (!array_key_exists($normalized['role'], self::ROLES)) {
-            return 'invalid_role';
+            return 'missing_field';
         }
 
         if (!in_array($normalized['status'], ['active', 'suspended'], true)) {
-            return 'invalid_status';
+            return 'missing_field';
         }
 
         foreach (['starts_at', 'ends_at', 'source_updated_at'] as $field) {
