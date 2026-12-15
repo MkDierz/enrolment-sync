@@ -37,4 +37,4 @@ temp/
 .DS_Store
 Thumbs.db
 
-internal_documentation/
+docs/internal/
