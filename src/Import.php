@@ -65,7 +65,8 @@ final class Import
 
         fclose($handle);
 
-        // Pass 2: validate, check role conflicts, then save (or preview in dry-run).
+        // Pass 2: validate, check role conflicts and in-file duplicates,
+        // then save (or preview in dry-run).
         $opened = $this->openCsv($filename);
 
         if ($opened === null) {
@@ -73,6 +74,10 @@ final class Import
         }
 
         [$handle, $headers] = $opened;
+
+        // First valid row per email+course+role => its source_updated_at.
+        // Later rows for the same key are compared against this first row.
+        $firstSeen = [];
 
         foreach ($this->iterateRows($handle, $headers) as $csvRow) {
             $normalized = $csvRow['normalized'];
@@ -90,6 +95,23 @@ final class Import
                 $this->appendRow($result, $csvRow['line'], 'conflict', 'role_conflict_in_file');
                 continue;
             }
+
+            $duplicateKey = $personCourse . '|' . $normalized['role'];
+
+            if (isset($firstSeen[$duplicateKey])) {
+                $isStale = new DateTimeImmutable($normalized['source_updated_at'])
+                    < new DateTimeImmutable($firstSeen[$duplicateKey]);
+
+                $this->appendRow(
+                    $result,
+                    $csvRow['line'],
+                    'skip',
+                    $isStale ? 'stale_source' : 'duplicate_in_file'
+                );
+                continue;
+            }
+
+            $firstSeen[$duplicateKey] = $normalized['source_updated_at'];
 
             $saved = $this->processSaveRow($normalized, $dryRun);
 
