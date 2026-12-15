@@ -1,5 +1,6 @@
 import { useState } from "react";
 import ErrorBanner from "./components/ErrorBanner";
+import PreviewSection from "./components/PreviewSection";
 import UploadPanel from "./components/UploadPanel";
 import { useImportFlow } from "./hooks/useImportFlow";
 import type { FlowState } from "./hooks/useImportFlow";
@@ -66,13 +67,12 @@ export default function App() {
         />
       )}
 
-      {flow.state === "previewed" && (
-        <section aria-label="Preview" className="space-y-2">
-          <h2 className="text-lg font-semibold">Preview ready</h2>
-          <p className="text-gray-700">
-            Review the changes below, then apply when ready.
-          </p>
-        </section>
+      {flow.state === "previewed" && flow.importId !== null && (
+        <PreviewSection
+          stage="preview"
+          importId={flow.importId}
+          heading="Preview"
+        />
       )}
 
       {flow.state !== "idle" && (
