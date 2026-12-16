@@ -1,6 +1,6 @@
 # AI usage
 
-I directed the project in phases: I set the scope, order of work and rules for each phase ("work step by step, commit small, run the tests after every step, stop and ask rather than guess"), and wrote the plan documents the agent worked from. An AI coding agent implemented most of the code in phases 2 to 4.
+I directed the project in phases: I set the scope, order of work and rules for each phase ("work step by step, commit small, run the tests after every step, stop and ask rather than guess"), and wrote the plan documents the agent worked from. An AI coding agent implemented most of the code in phases 2 to 4. The plan documents themselves (`REFACTOR_PLAN.md`, `FRONTEND_PLAN.md`) were working documents for directing the agent and are not part of the delivered repository - `FRONTEND_PLAN.md` was removed from the repo after the frontend phase, and `REFACTOR_PLAN.md` was never committed.
 
 ## Background - second attempt, built from the ground up
 
@@ -28,6 +28,6 @@ I provided `FRONTEND_PLAN.md` (Vite + React + TypeScript + Tailwind, no router/s
 
 ## Where AI output was wrong
 
-When writing the strict date-parsing tests, the agent assumed an ambiguous autumn-back time (02:30 on the Pacific/Auckland DST overlap day) would resolve to its first occurrence. A probe script showed PHP actually resolves it to the second (standard time) occurrence, one hour later. I corrected the test expectation and the `DECISIONS.md` entry. The same mistake survives in a docblock in `RowNormalizer.php`, found while rewriting `DECISIONS.md`; behaviour and tests are correct, only the comment is stale.
+When writing the strict date-parsing tests, the agent assumed an ambiguous autumn-back time (02:30 on the Pacific/Auckland DST overlap day) would resolve to its first occurrence. A probe script showed PHP actually resolves it to the second (standard time) occurrence, one hour later. I corrected the test expectation and the `DECISIONS.md` entry.
 
 No MCP server was built in any phase.
