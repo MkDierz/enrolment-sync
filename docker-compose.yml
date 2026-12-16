@@ -10,6 +10,11 @@ services:
       - "5432:5432"
     volumes:
       - dbdata:/var/lib/postgresql/data
+      # Runs once, on first initialization of a fresh data volume:
+      # creates the enrolments table in POSTGRES_DB automatically.
+      # On an existing volume this is a no-op - use
+      # `php bin/sync create-schema` there instead (idempotent).
+      - ./src/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-sync}"]
       interval: 5s
