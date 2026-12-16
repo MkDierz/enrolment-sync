@@ -27,7 +27,7 @@ final class RowNormalizer
      * offset, ISO datetime with an offset or Z, and a date-only value
      * (midnight in the source timezone). Impossible calendar dates
      * and nonexistent local times in the DST spring-forward gap are
-     * rejected; ambiguous autumn-back times use their first
+     * rejected; ambiguous autumn-back times use their second
      * occurrence. Returns '' on any failure.
      */
     private function toUtcString(string $isoDatetime): string
