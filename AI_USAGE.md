@@ -10,7 +10,7 @@ On my first attempt the AI over-complicated things and created files and folders
 
 I built the CLI (`bin/sync`), the single-file `src/Import.php` core, `src/Database.php`, `GenerateSchema`/`src/schema.sql`, and the initial `DECISIONS.md` entries (e.g. unknown role/status as `missing_field`, never deleting rows absent from the file).
 
-AI help was limited to specific pieces: merging the PHP and Node `.gitignore` templates, suggesting commit messages, drafting the first/last name normaliser, writing a battle-test script for big and pre-existing data (update/stale cases), and documenting my decision to ignore the hidden-identifier comments in the starter files, plus this file.
+AI help was limited to specific pieces: merging the PHP and Node `.gitignore` templates, suggesting commit messages, drafting the first/last name normaliser, writing a battle-test script for big and pre-existing data (update/stale cases) - the generator behind those files now lives in the companion [enrolment-sync-testdata](https://github.com/MkDierz/enrolment-sync-testdata) repo, and documenting my decision to ignore the hidden-identifier comments in the starter files, plus this file.
 
 ## Phase 2 - refactor into modules
 

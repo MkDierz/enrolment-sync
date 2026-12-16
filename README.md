@@ -22,6 +22,10 @@ docker compose up -d db
 php bin/sync create-schema
 ```
 
+The sample CSVs in `sample/` were generated with the companion
+[enrolment-sync-testdata](https://github.com/MkDierz/enrolment-sync-testdata) generator (deterministic messy
+CSVs with answer keys and optional database seeds).
+
 ## Configuration
 
 Connection settings come from environment variables, never
