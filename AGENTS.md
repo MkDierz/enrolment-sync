@@ -25,19 +25,26 @@
 
 ## Current state - verify before assuming
 
-- Starter scaffold only. `bin/sync` is a thin entrypoint (autoload checker
-  plus delegation); CLI parsing/dispatch lives in `src/Cli/` (`Parser`,
-  `ParsedArgs`, `Application`). Add a command by adding one entry to
-  `Application::$commands` (usage, option spec, required, handler).
-  `create-schema` uses the reusable PDO connection in `src/Database.php`
-  (`DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_NAME`) to run
-  `src/schema.sql`, creating the `enrolments` table if missing. `import`
-  (`src/Import.php`) is still a placeholder with a commented `Database`
-  usage example - no CSV parsing or apply logic yet.
-- `src/test.php` is an empty placeholder; `web/` is empty.
-  `docker-compose.yml` services `api`/`web` are placeholders (`php -v` /
-  `node -v`). No test/lint runner is configured yet - do not invent commands.
-- Requirements live in `internal_documentation/moodle_coding_challenge.md`.
+- Implemented end to end: one shared import core in `src/Core/`
+  (`ImportService` with separate `preview()`/`apply()`) behind the
+  CLI (`bin/sync` thin entrypoint; parsing/dispatch in `src/Cli/`
+  - add a command by adding one entry to `Application::$commands`),
+  the HTTP API (`src/Http/`, Slim 4, `public/index.php`), and the
+  web UI (`web/`, Vite + React + TypeScript + Tailwind).
+  `src/Bootstrap/ServiceFactory.php` is the one wiring point
+  shared by CLI and HTTP. `create-schema` runs `src/schema.sql`
+  via `src/Database.php` (`DB_HOST`/`DB_PORT`/`DB_USER`/
+  `DB_PASSWORD`/`DB_NAME`); the same file is mounted into the
+  Docker db's initdb directory, so a fresh `docker compose up`
+  creates the table too. The optional MCP server was not built.
+- Tests and gates configured: PHPUnit (`vendor/bin/phpunit`; the
+  200k HTTP memory test is in the explicit `--group
+  http-performance` group) and web Vitest (`cd web && npm test`,
+  plus `npm run typecheck`, `npm run lint`, `npm run build`).
+  `docker compose up` starts db (5432), api (8080) and web (5173).
+  See `README.md` for commands and `DECISIONS.md`/`AI_USAGE.md`
+  for the decision and AI-use records.
+- Requirements live in `docs/internal/moodle_coding_challenge.md`.
   That directory is gitignored/local-only: read it, don't commit it, and
   don't quote it as public repo documentation.
 
@@ -48,7 +55,7 @@ php bin/sync --help
 php bin/sync import --file <csv> [--dry-run] [--format=json|text]
 php bin/sync create-schema
 ./bin/sync ...                # same thing; bin/sync is executable PHP, no .php extension
-docker compose up             # PostgreSQL 16 (+ placeholder api/web services)
+docker compose up             # PostgreSQL 16 (db) + api (8080) + web (5173)
 composer install              # vendor/ is gitignored; PSR-4: Dierz\EnrolmentSync\ -> src/
 ```
 
